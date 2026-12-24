@@ -243,7 +243,7 @@ void auto_overlap_reaches_back() {
     plan = empty.plan();
     require_next(plan, 90.0, "auto_overlap: empty window moves a full window");
 
-    // The tail of the last window reaches back too.
+    // The tail of the last window does not: only noise may follow the words it would hear again.
     Window last;
     last.reach_back = true;
     last.start = 580.0;
@@ -251,7 +251,7 @@ void auto_overlap_reaches_back() {
     last.words = speech_words(0.0, 10.0);
     last.speech = speech_mask({{0.0, 10.0}, {12.0, 15.0}});
     plan = last.plan();
-    require_next(plan, 580.0 + last.words.back().end - 4.0, "auto_overlap: final window tail");
+    require_next(plan, 580.0 + last.words.back().end, "auto_overlap: final window tail");
 
     // Short chunk settings reach back their overlap, never below the minimum advance.
     Window shrt;

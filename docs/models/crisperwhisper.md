@@ -99,9 +99,11 @@ its context; as with the overlapping `fixed` windows, the window hears those
 words again. A window that starts right after them can make the `intended`
 mode resume after a later repeat of the context's last words and skip the
 speech in between. The overlap costs extra windows (about 10 % at the default
-30 s / 4 s; with short windows, lower `audio_chunk_overlap_sec`). Plain Whisper
-checkpoints transcribe each window from its start, so they keep the `auto`
-plan.
+30 s / 4 s; with short windows, lower `audio_chunk_overlap_sec`). Only the tail
+of the last window starts right after its last word, as in `auto`: often it is
+just noise, and the model would transcribe the repeated words again. Plain
+Whisper checkpoints transcribe each window from its start, so they keep the
+`auto` plan.
 
 `audio_chunk_mode=fixed` keeps the constant plan: overlapping windows every
 `audio_chunk_duration_sec - audio_chunk_overlap_sec` seconds. Audio of at most
