@@ -119,6 +119,7 @@ transcript bytes).
 
 - `fusealign_words_test` (unit): whitespace splitting as Python `str.split()`, strict UTF-8, the letter-or-digit
   rule, transcript byte counting and the filling of unplaced words.
+- `fusealign_decode_test` (unit): the ordered decoding CrisperWhisper uses, against an exhaustive search.
 
 ## License
 

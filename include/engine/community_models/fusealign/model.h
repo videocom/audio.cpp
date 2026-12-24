@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/community_models/fusealign/decode.h"
 #include "engine/community_models/fusealign/words.h"
 #include "engine/framework/assets/resource_bundle.h"
 #include "engine/framework/assets/tensor_source.h"
@@ -86,6 +87,13 @@ public:
         const std::vector<float> & wav16k,
         const std::vector<std::string> & words,
         float presence_threshold);
+
+    // As forward, but places every word, with all words decoded together so that they stay in order without
+    // overlapping (decode_in_order). `expected` has one entry per word.
+    FuseAlignPlacement forward_in_order(
+        const std::vector<float> & wav16k,
+        const std::vector<std::string> & words,
+        const std::vector<ExpectedMs> & expected);
 
 private:
     struct Impl;

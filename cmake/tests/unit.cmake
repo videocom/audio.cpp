@@ -450,9 +450,10 @@ if (ENGINE_ENABLE_NEON)
     set_tests_properties(neon_vocoder_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
-# Word splitting, strict UTF-8, wordy tokens and unplaced-word filling (FuseAlign)
+# Word splitting, strict UTF-8, wordy tokens, unplaced-word filling and ordered decoding (FuseAlign)
 if (fusealign IN_LIST AUDIOCPP_LINKED_MODELS)
     add_engine_test(fusealign_words_test tests/fusealign/words_test.cpp)
+    add_engine_test(fusealign_decode_test tests/fusealign/decode_test.cpp)
 endif()
 
 # Word keys, pronunciations, Viterbi decoding and boundary correction on a synthetic model (nyra forced aligner)

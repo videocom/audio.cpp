@@ -165,8 +165,9 @@ audiocpp_cli --task asr --family crisperwhisper \
   `language`, `alignment_segments` and `failed_alignment_segments`, and per
   word `word`, `start`,
   `end` and `timing_source` (`forced_aligner` or `attention`); aligned words
-  add `confidence`, `estimated`, `kind` and `phones`. Word timestamps carry the
-  same confidence.
+  add `confidence`, `estimated`, `kind` and `phones`. `attention_start` and
+  `attention_end` are the word's own attention timing, before it was replaced or
+  clamped (left out if it had none). Word timestamps carry the same confidence.
 - It works for `--task align` too, re-timing the supplied transcript's words.
   With `--mode streaming` the window events keep attention timings and the
   final result is aligned.
@@ -195,23 +196,32 @@ audiocpp_cli --task asr --family crisperwhisper \
 - After the last window, the committed words are split into non-overlapping
   runs of at most 25 s of attention time and 1000 transcript bytes (FuseAlign
   aligns at most 30 s and 1022 bytes at once). Each cut is the widest pause
-  between two words in the second half of the run, and each run is aligned on
-  its own slice of the input, reaching min(1 s, half the pause) into the pauses
-  around it.
+  between two words in the second half of the run (a single word over a limit
+  is a run of its own), and each run is aligned on its own slice of the input,
+  reaching min(1 s, half the pause) into the pauses around it.
 - FuseAlign reads one token per word: `[UH]`/`[UM]` as `uh`/`um`, other words
   without their leading and trailing punctuation and symbols (it stretches
   `klip.` across a following pause otherwise). Other `[..]` sound tags and
   punctuation-only words are not aligned.
-- A word FuseAlign places (presence at least 0.1) gets its span on the 1 ms grid
-  and its presence as confidence. Other words keep their attention timing,
-  clamped between their aligned neighbours; a sound tag left that way gets at
-  least 150 ms where its neighbours leave room. Every word starts no earlier
-  than the previous one ends.
+- The words of a run are placed together: of all placements that keep the words
+  in order, at least 20 ms long (less if the slice is too short for that) and
+  without overlap, the one with the highest total of FuseAlign's start and end
+  logits, less 6 for every space left between two words. (`fusealign` on its own
+  takes each edge's best frame separately, as the reference does, which lets one
+  misplaced word overlap the words after it.) A word FuseAlign is unsure of is
+  also held near its attention time: each edge costs 0.04 x (1 - presence) per
+  ms beyond 200 ms. A word with spaces in it is placed in pieces, without that
+  hold, and gets the span and the lowest presence of its pieces.
+- Each aligned word gets its span on the 1 ms grid and its presence as
+  confidence. Other words keep their attention timing, clamped between their
+  aligned neighbours; a sound tag left that way gets at least 150 ms where the
+  words and tags around it leave room.
 - The result carries the same `crisperwhisper.word_timing.v1` output with
   `timing_method` `fusealign` (when at least one run was aligned) and per-word
-  `timing_source` `fusealign` or `attention`; aligned words add `confidence`. A
-  run that fails keeps attention timings for its own words, with a warning in
-  the log.
+  `timing_source` `fusealign` or `attention`, `attention_start` and
+  `attention_end` (left out for a word attention gave no time); aligned words
+  add `confidence`. A run that fails keeps attention timings for its own words,
+  with a warning in the log.
 - It works for `--task align` too. `crisperwhisper.mem_saver` releases
   CrisperWhisper before FuseAlign loads and FuseAlign after it;
   `fusealign.weight_type` is passed to FuseAlign.
@@ -220,9 +230,7 @@ FuseAlign runs on the session backend. On an Intel Arc 140T (Vulkan), Turbo
 Q8_0 with the Q8_0 FuseAlign GGUF took 277 s for eight test recordings
 (2,081 s of Danish, English, French and Japanese), of which alignment took
 46 s; peak process memory was 2.4 to 3.0 GB, or 1.7 GB instead of 2.6 GB for a 109 s recording
-with `mem_saver`. The words match aligning the same transcript and runs with
-`fusealign` directly: same timing source for every word and 94.9 % of word
-edges within 1 ms (two borderline words differ by more than 20 ms).
+with `mem_saver`.
 
 ## Server
 
