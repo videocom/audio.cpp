@@ -130,8 +130,9 @@ CrisperWhisperSeekPlan plan_seek_window(const CrisperWhisperSeekWindow & window)
     // auto_overlap: the next window's <ctx> prompt ends with the words committed here, and CrisperWhisper transcribes
     // only what follows its context. Reaching back `overlap_sec` puts those words in its audio again, as the
     // reference's overlapping fixed windows do. A window that starts right after them can make intended mode resume
-    // after a later repeat of the context's last words and skip the speech in between.
-    if (window.reach_back && from_last_word) {
+    // after a later repeat of the context's last words and skip the speech in between. The tail of the last window starts
+    // right after its last word: often it is only noise, and then the model transcribes the words it hears again.
+    if (window.reach_back && from_last_word && !final_window) {
         advance -= overlap_sec;
     }
     advance = std::max(advance, min_advance_sec);
