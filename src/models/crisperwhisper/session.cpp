@@ -491,7 +491,7 @@ private:
         }
         trace(debug::LogLevel::Info, "crisperwhisper", "forced alignment segments=" + std::to_string(segments.size()) +
             " aligned=" + std::to_string(aligned_segments) + " failed=" + std::to_string(failed_segments));
-        publish_word_timing(timed, method, "forced_aligner", language, segments.size(), failed_segments, true);
+        publish_word_timing(words, timed, method, "forced_aligner", language, segments.size(), failed_segments, true);
         debug::timing_log_scalar("crisperwhisper.forced_alignment_ms", debug::elapsed_ms(align_start));
     }
     // Re-times `words` with FuseAlign (timing_method=fusealign) in non-overlapping runs of at most
@@ -535,12 +535,12 @@ private:
         }
         trace(debug::LogLevel::Info, "crisperwhisper", "FuseAlign segments=" + std::to_string(segments.size()) +
             " aligned=" + std::to_string(aligned_segments) + " failed=" + std::to_string(failed_segments));
-        publish_word_timing(timed, method, "fusealign", language_, segments.size(), failed_segments, false);
+        publish_word_timing(words, timed, method, "fusealign", language_, segments.size(), failed_segments, false);
         debug::timing_log_scalar("crisperwhisper.fusealign_ms", debug::elapsed_ms(align_start));
     }
-    // One FuseAlign run: its words with a token, split on whitespace, aligned on the run's slice. A word the model
-    // places gets the span of its placed pieces and their lowest presence as confidence; the others keep their
-    // attention timing (merge_aligned_segments clamps them between their aligned neighbours).
+    // One FuseAlign run: its words with a token, split on whitespace, aligned together on the run's slice. Such a
+    // word gets the span of its pieces and their lowest presence as confidence; the others keep their attention
+    // timing (merge_aligned_segments clamps them between their aligned neighbours).
     std::vector<CrisperWhisperTimedWord> fusealign_segment(const std::vector<CrisperWhisperWord> & words,
         const std::vector<std::optional<std::string>> & tokens, const CrisperWhisperAlignmentSegment & segment) {
         std::vector<CrisperWhisperTimedWord> out(segment.count);
@@ -575,12 +575,18 @@ private:
             throw std::runtime_error("the run exceeds FuseAlign's single-forward limits");
         }
         const std::vector<float> slice(audio_.begin() + first, audio_.begin() + last);
-        const auto placed = fusealign_->forward(slice, pieces, hp.presence_threshold);
         const double offset = static_cast<double>(first) / 16000;
+        // A piece that is a whole timed word keeps a word the model is unsure of near its attention time.
+        std::vector<fa::ExpectedMs> expected(pieces.size());
         for (size_t j = 0; j < pieces.size(); ++j) {
-            if (!placed.intervals[j]) {
-                continue;
+            const auto & word = out[owner[j]];
+            const bool whole = (j == 0 || owner[j - 1] != owner[j]) && (j + 1 == pieces.size() || owner[j + 1] != owner[j]);
+            if (whole && word.start >= 0) {
+                expected[j] = std::make_pair((word.start - offset) * 1000, (word.end - offset) * 1000);
             }
+        }
+        const auto placed = fusealign_->forward_in_order(slice, pieces, expected);
+        for (size_t j = 0; j < pieces.size(); ++j) {
             auto & word = out[owner[j]];
             const double start = placed.intervals[j]->first + offset;
             const double end = placed.intervals[j]->second + offset;
@@ -598,12 +604,14 @@ private:
     }
     // Replaces the result's word timestamps with `timed` and adds the crisperwhisper.word_timing.v1 output. Words
     // timed by the aligner carry timing_source `source` and their confidence; nyra adds estimated, kind and phones.
-    void publish_word_timing(const std::vector<CrisperWhisperTimedWord> & timed, const std::string & method,
-        const std::string & source, const std::string & language, size_t segments, size_t failed_segments,
-        bool nyra_details) {
+    // Every word also carries its attention times from `words`, before any clamping between neighbours.
+    void publish_word_timing(const std::vector<CrisperWhisperWord> & words,
+        const std::vector<CrisperWhisperTimedWord> & timed, const std::string & method, const std::string & source,
+        const std::string & language, size_t segments, size_t failed_segments, bool nyra_details) {
         result_.word_timestamps.clear();
         io::json::Value::Array items;
-        for (const auto & word : timed) {
+        for (size_t i = 0; i < timed.size(); ++i) {
+            const auto & word = timed[i];
             runtime::WordTimestamp out;
             out.word = word.text;
             out.span = {std::llround(word.start * sample_rate_), std::llround(word.end * sample_rate_)};
@@ -615,6 +623,10 @@ private:
                 {"end", io::json::Value::make_number(round_ms(word.end))},
                 {"timing_source", io::json::Value::make_string(word.forced ? source : "attention")},
             };
+            if (words[i].start >= 0) {
+                item.emplace("attention_start", io::json::Value::make_number(round_ms(words[i].start)));
+                item.emplace("attention_end", io::json::Value::make_number(round_ms(words[i].end)));
+            }
             if (word.forced && !nyra_details) {
                 item.emplace("confidence", io::json::Value::make_number(round_ms(word.confidence)));
             } else if (word.forced) {

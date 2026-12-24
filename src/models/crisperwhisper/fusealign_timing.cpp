@@ -197,11 +197,12 @@ void finish_fusealign_timing(std::vector<CrisperWhisperTimedWord> & words, doubl
         if (word.forced || !is_tag(word.text) || word.end - word.start >= kSoundTagMinSec) {
             continue;
         }
+        // Room up to the next aligned word, sound tag or spoken word; lone punctuation has no sound of its own.
         const double lo = i > 0 ? words[i - 1].end : 0.0;
         double hi = duration;
         for (size_t j = i + 1; j < words.size(); ++j) {
-            if (words[j].forced) {
-                hi = words[j].start;
+            if (words[j].forced || is_tag(words[j].text) || fusealign_token(words[j].text)) {
+                hi = std::max(words[j].start, lo);
                 break;
             }
         }

@@ -2856,6 +2856,7 @@ audiocpp_add_model(mms_forced_aligner
 audiocpp_add_model(fusealign
     SOURCES
         src/community_models/fusealign/assets.cpp
+        src/community_models/fusealign/decode.cpp
         src/community_models/fusealign/network.cpp
         src/community_models/fusealign/session.cpp
         src/community_models/fusealign/words.cpp

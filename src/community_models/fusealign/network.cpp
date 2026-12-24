@@ -296,7 +296,9 @@ struct FuseAlignRuntime::Impl {
         }
     }
 
-    FuseAlignPlacement forward(const std::vector<float> & wav, const std::vector<std::string> & words, float threshold);
+    // `expected` null: every word's best frames, with words below `threshold` unplaced. Else decode_in_order.
+    FuseAlignPlacement forward(const std::vector<float> & wav, const std::vector<std::string> & words, float threshold,
+                               const std::vector<ExpectedMs> * expected);
 
     std::shared_ptr<const FuseAlignAssets> assets;
     core::ExecutionContext & execution;
@@ -309,8 +311,12 @@ struct FuseAlignRuntime::Impl {
 };
 
 FuseAlignPlacement FuseAlignRuntime::Impl::forward(
-    const std::vector<float> & wav, const std::vector<std::string> & words, float threshold) {
+    const std::vector<float> & wav, const std::vector<std::string> & words, float threshold,
+    const std::vector<ExpectedMs> * expected) {
     FuseAlignPlacement result;
+    if (expected != nullptr && expected->size() != words.size()) {
+        throw std::invalid_argument("FuseAlign: ordered decoding needs one expected time per word");
+    }
     if (words.empty()) {
         return result;  // _forward_batch: an item without words gets no forward
     }
@@ -518,10 +524,15 @@ FuseAlignPlacement FuseAlignRuntime::Impl::forward(
         h = ggml_gelu_erf(ctx, ggml_add(ctx, ggml_mul_mat(ctx, smooth_w, cols), head.smooth_b.tensor));  // [feat, F]
         return ggml_add(ctx, ggml_mul_mat(ctx, head.out_w.tensor, h), head.out_b.tensor);                // [feat, F]
     };
-    ggml_tensor * start_idx = ggml_argmax(ctx, ggml_mul_mat(ctx, refine(w.start_head), mlp(w.start_mlp)));  // [W]
-    ggml_tensor * end_idx = ggml_argmax(ctx, ggml_mul_mat(ctx, refine(w.end_head), mlp(w.end_mlp)));
+    ggml_tensor * start_out = ggml_mul_mat(ctx, refine(w.start_head), mlp(w.start_mlp));  // [F, W]
+    ggml_tensor * end_out = ggml_mul_mat(ctx, refine(w.end_head), mlp(w.end_mlp));
+    const int64_t F = start_out->ne[0];
+    if (expected == nullptr) {
+        start_out = ggml_argmax(ctx, start_out);  // [W]
+        end_out = ggml_argmax(ctx, end_out);
+    }
     ggml_tensor * presence = mlp(w.presence_mlp);  // [1, W]
-    for (ggml_tensor * out : {start_idx, end_idx, presence}) {
+    for (ggml_tensor * out : {start_out, end_out, presence}) {
         ggml_set_output(out);
         ggml_build_forward_expand(graph.graph(), out);
     }
@@ -541,30 +552,49 @@ FuseAlignPlacement FuseAlignRuntime::Impl::forward(
     ggml_backend_tensor_set(in_fa_sin, fa_sin.data(), 0, fa_sin.size() * sizeof(float));
     ggml_backend_tensor_set(in_pool, pooling.data(), 0, pooling.size() * sizeof(float));
     graph.compute();
-    std::vector<int32_t> start(static_cast<size_t>(W));
-    std::vector<int32_t> end(static_cast<size_t>(W));
+    const auto read = [](const ggml_tensor * tensor, auto & values) {
+        ggml_backend_tensor_get(tensor, values.data(), 0, values.size() * sizeof(values[0]));
+    };
     std::vector<float> logits(static_cast<size_t>(W));
-    ggml_backend_tensor_get(start_idx, start.data(), 0, start.size() * sizeof(int32_t));
-    ggml_backend_tensor_get(end_idx, end.data(), 0, end.size() * sizeof(int32_t));
-    ggml_backend_tensor_get(presence, logits.data(), 0, logits.size() * sizeof(float));
-    debug::timing_log_scalar("fusealign.compute_ms", debug::elapsed_ms(compute_start, Clock::now()));
+    read(presence, logits);
+    std::vector<std::pair<int64_t, int64_t>> best;  // start and end frame per word
+    if (expected != nullptr) {
+        std::vector<float> start_rows(static_cast<size_t>(F * W));
+        std::vector<float> end_rows(static_cast<size_t>(F * W));
+        read(start_out, start_rows);
+        read(end_out, end_rows);
+        debug::timing_log_scalar("fusealign.compute_ms", debug::elapsed_ms(compute_start, Clock::now()));
+        for (const float logit : logits) {
+            if (!std::isfinite(logit)) {
+                throw std::runtime_error("FuseAlign: the network returned non-finite values");
+            }
+            result.presence.push_back(1.0F / (1.0F + std::exp(-logit)));
+        }
+        const auto decode_start = Clock::now();
+        best = decode_in_order(start_rows, end_rows, F, 1000.0 * static_cast<double>(hp.output_hop()) / kSampleRate,
+                               result.presence, *expected);
+        debug::timing_log_scalar("fusealign.decode_ms", debug::elapsed_ms(decode_start, Clock::now()));
+    } else {
+        std::vector<int32_t> start(static_cast<size_t>(W));
+        std::vector<int32_t> end(static_cast<size_t>(W));
+        read(start_out, start);
+        read(end_out, end);
+        debug::timing_log_scalar("fusealign.compute_ms", debug::elapsed_ms(compute_start, Clock::now()));
+        for (size_t i = 0; i < static_cast<size_t>(W); ++i) {
+            const float p = 1.0F / (1.0F + std::exp(-logits[i]));
+            result.presence.push_back(std::isnan(p) ? 0.0F : p);
+            best.emplace_back(start[i], std::max(end[i], start[i]));
+        }
+    }
 
     // frame * hop / rate: one rounding of the exact time (the reference's frame / 1000 at a 1 ms grid).
-    const auto seconds = [&](int32_t frame) {
-        return static_cast<double>(static_cast<int64_t>(frame) * hp.output_hop()) / kSampleRate;
+    const auto seconds = [&](int64_t frame) {
+        return static_cast<double>(frame * hp.output_hop()) / kSampleRate;
     };
     result.intervals.resize(static_cast<size_t>(W));
-    result.presence.resize(static_cast<size_t>(W));
     for (size_t i = 0; i < static_cast<size_t>(W); ++i) {
-        float p = 1.0F / (1.0F + std::exp(-logits[i]));
-        if (std::isnan(p)) {
-            p = 0.0F;
-        }
-        result.presence[i] = p;
-        if (p >= threshold) {
-            const int32_t s = start[i];
-            const int32_t e = std::max(end[i], start[i]);
-            result.intervals[i] = Interval(seconds(s), seconds(e));
+        if (expected != nullptr || result.presence[i] >= threshold) {
+            result.intervals[i] = Interval(seconds(best[i].first), seconds(best[i].second));
         }
     }
     return result;
@@ -582,7 +612,14 @@ FuseAlignPlacement FuseAlignRuntime::forward(
     const std::vector<float> & wav16k,
     const std::vector<std::string> & words,
     float presence_threshold) {
-    return impl_->forward(wav16k, words, presence_threshold);
+    return impl_->forward(wav16k, words, presence_threshold, nullptr);
+}
+
+FuseAlignPlacement FuseAlignRuntime::forward_in_order(
+    const std::vector<float> & wav16k,
+    const std::vector<std::string> & words,
+    const std::vector<ExpectedMs> & expected) {
+    return impl_->forward(wav16k, words, 0.0F, &expected);
 }
 
 }  // namespace engine::community_models::fusealign

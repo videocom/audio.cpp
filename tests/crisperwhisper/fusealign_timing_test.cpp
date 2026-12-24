@@ -132,6 +132,20 @@ void test_finish() {
     require_time(words[3].end, 2.15, "tag gets 150 ms");
     require_time(words[5].start, 4.0, "ordered start");
     require_time(words[5].end, 4.1, "end kept");
+
+    std::vector<cw::CrisperWhisperTimedWord> unaligned(5);  // a run that failed: attention timings only
+    unaligned[0] = {"[sniff]", 0.0, 0.04};
+    unaligned[1] = {"yes", 0.04, 0.15};
+    unaligned[2] = {"[sniff]", 0.3, 0.32};
+    unaligned[3] = {",", 0.32, 0.32};
+    unaligned[4] = {"[breath]", 0.4, 0.42};
+    cw::finish_fusealign_timing(unaligned, 0.5);
+    require_time(unaligned[0].end, 0.04, "a tag does not grow over a spoken word");
+    require_time(unaligned[1].end - unaligned[1].start, 0.11, "the spoken word keeps its length");
+    require_time(unaligned[2].start, 0.25, "a tag grows back when the next tag is near");
+    require_time(unaligned[2].end, 0.4, "a tag grows past punctuation, up to the next tag");
+    require_time(unaligned[4].start, 0.4, "the next tag starts after it");
+    require_time(unaligned[4].end, 0.5, "a tag ends with the input");
 }
 
 }  // namespace
