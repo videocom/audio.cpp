@@ -473,6 +473,9 @@ private:
                     aligned[i] = align_segment(run, text, language, segment.start, segment.end);
                     ++aligned_segments;
                 } catch (const std::runtime_error & error) {
+                    if (core::is_run_cancelled()) {
+                        throw;
+                    }
                     ++failed_segments;
                     std::ostringstream where;
                     where << std::fixed << std::setprecision(2) << segment.start << "-" << segment.end << " s";
@@ -515,6 +518,9 @@ private:
                 aligned[i] = fusealign_segment(words, tokens, segments[i]);
                 ++aligned_segments;
             } catch (const std::exception & error) {
+                if (core::is_run_cancelled()) {
+                    throw;
+                }
                 ++failed_segments;
                 std::ostringstream where;
                 where << std::fixed << std::setprecision(2) << segments[i].start << "-" << segments[i].end << " s";
