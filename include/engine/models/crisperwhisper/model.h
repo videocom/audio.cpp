@@ -29,6 +29,7 @@ struct CrisperWhisperAssets {
     std::vector<int32_t> suppress;
     std::vector<bool> control_tokens;
     std::vector<std::pair<int64_t, int64_t>> alignment_heads;
+    std::vector<std::pair<std::string, int32_t>> languages;  // code and token, for language=auto
 
     std::vector<int32_t> prompt(const std::string & language, const std::string & mode,
                                 const std::string & context = {}, const std::string & transcript = {}) const;
@@ -189,15 +190,25 @@ public:
         const std::vector<int32_t> & prompt, int64_t max_tokens,
         const std::string & language, double recovery_tail_sec = 0.0,
         const std::vector<int32_t> & sibling_prompt = {});
+    // The language code of `samples` (16 kHz mono) after Whisper's detect_language: the most probable language token
+    // after <|startoftranscript|>. The first window decides when it is clear; otherwise up to two more windows spread
+    // over the recording count too, so music or silence at the start does not decide.
+    std::string detect_language(const std::vector<float> & samples);
 
 private:
     struct Graphs;
+    Graphs & graphs();
+    // Runs the encoder on one padded window and returns its features. Does nothing when that window was the last one
+    // encoded, as when the first window decided the language.
+    const audio::WhisperLogMelFeatures & encode(std::vector<float> padded);
     const CrisperWhisperAssets & assets_;
     const CrisperWhisperWeights & weights_;
     core::ExecutionContext & execution_;
     core::AttentionPreference encoder_attention_;
     audio::WhisperLogMelExtractor frontend_;
     std::unique_ptr<Graphs> graphs_;
+    std::vector<float> encoded_samples_;
+    audio::WhisperLogMelFeatures encoded_features_;
 };
 
 std::shared_ptr<runtime::IVoiceModelLoader> make_crisperwhisper_loader();

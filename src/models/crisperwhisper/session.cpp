@@ -26,6 +26,8 @@ namespace nfa = engine::community_models::nyra_forced_aligner;
 namespace fa = engine::community_models::fusealign;
 
 constexpr const char * kWordTimingSchema = "crisperwhisper.word_timing.v1";
+// The part of an offline run's progress that stands for the alignment of the words.
+constexpr double kAlignmentShare = 0.2;
 // timing_method=fusealign runs: at most this much attention time and these transcript bytes, below FuseAlign's
 // 30 s / 1022-byte single-forward limits (plan_fusealign_segments).
 constexpr double kFuseAlignSegmentSec = 25.0;
@@ -100,8 +102,11 @@ public:
     runtime::TaskResult run(const runtime::TaskRequest & request) override {
         require_prepared("CrisperWhisper run");
         begin(request);
-        while (next_chunk_ < chunks_.size()) {
-            decode_chunk();
+        {
+            const core::RunProgressStage stage(0, forced_timing_ || fusealign_timing_ ? 1 - kAlignmentShare : 1);
+            while (next_chunk_ < chunks_.size()) {
+                decode_chunk();
+            }
         }
         return finalize();
     }
@@ -228,6 +233,10 @@ private:
             audio.samples, audio.sample_rate, audio.channels, audio.sample_rate);
         if (sample_rate_ != 16000) {
             audio_ = audio::resample_mono_soxr_or_sinc(audio_, sample_rate_, 16000, {});
+        }
+        if (language_ == "auto") {
+            load_asr();
+            language_ = runtime_->detect_language(audio_);
         }
         if (transcription_mode_ == "verbatimize" && audio_.size() > 480000) {
             throw std::runtime_error("CrisperWhisper verbatimize requires audio no longer than 30 seconds");
@@ -466,8 +475,10 @@ private:
                 language + "; keeping attention word timings");
         } else {
             load_aligner();
+            const core::RunProgressStage stage(1 - kAlignmentShare, 1);
             std::vector<std::optional<std::vector<CrisperWhisperTimedWord>>> aligned(segments.size());
             for (size_t i = 0; i < segments.size(); ++i) {
+                const auto part = core::RunProgressStage::item(i, segments.size());
                 const auto & segment = segments[i];
                 const auto run_begin = words.begin() + static_cast<std::ptrdiff_t>(segment.context_first);
                 const std::vector<CrisperWhisperWord> run(run_begin,
@@ -521,9 +532,11 @@ private:
         const auto segments = plan_fusealign_segments(words, tokens, duration, kFuseAlignSegmentSec,
             kFuseAlignSegmentBytes);
         load_fusealign();
+        const core::RunProgressStage stage(1 - kAlignmentShare, 1);
         std::vector<std::optional<std::vector<CrisperWhisperTimedWord>>> aligned(segments.size());
         size_t aligned_segments = 0, failed_segments = 0;
         for (size_t i = 0; i < segments.size(); ++i) {
+            const auto part = core::RunProgressStage::item(i, segments.size());
             try {
                 aligned[i] = fusealign_segment(words, tokens, segments[i]);
                 ++aligned_segments;
