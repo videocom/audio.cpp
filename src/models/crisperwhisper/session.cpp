@@ -153,6 +153,9 @@ private:
         if (sample_rate_ != 16000) {
             audio_ = audio::resample_mono_soxr_or_sinc(audio_, sample_rate_, 16000, {});
         }
+        if (language_ == "auto") {
+            language_ = runtime_->detect_language(audio_);
+        }
         if (transcription_mode_ == "verbatimize" && audio_.size() > 480000) {
             throw std::runtime_error("CrisperWhisper verbatimize requires audio no longer than 30 seconds");
         }

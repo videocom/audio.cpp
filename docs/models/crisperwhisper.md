@@ -15,7 +15,7 @@ license. See the checkpoint's license before using or redistributing them.
 | Modes | ASR: `offline`, `streaming`; alignment: `offline` |
 | Output | Transcript and optional word timestamps |
 | Long-form audio | Continuation windows up to 30 seconds; each starts where the previous one's last kept word ends |
-| Languages | Explicit Whisper language codes; English by default |
+| Languages | Whisper language codes, or `auto` to detect the language; English by default |
 
 The BF16, Q8_0 and Q4_K GGUF packages contain the tokenizer and configuration. Use
 `crisperwhisper-2-large-q8_0.gguf` or `crisperwhisper-2-large-q4_k.gguf` for smaller packages; no external tokenizer
@@ -61,7 +61,14 @@ audiocpp_cli --task asr --family crisperwhisper \
 
 Use `transcription_mode=intended` for cleaned transcription, including normalized
 numbers. The default `verbatim` mode preserves disfluencies and vocal events.
-Language is supplied explicitly; it is not automatically detected.
+
+`language=auto` detects the language before the transcription: the most probable
+language token after `<|startoftranscript|>`, as openai/whisper `detect_language()`
+does. The first 30 seconds decide when that token has a probability of 0.8 or more,
+which costs one decoder step: the transcription reuses the encoder pass. Otherwise up
+to two more windows, spread over the recording, are judged with it. The transcript
+carries the detected code, and `--log` prints it with its probability. A recording in
+several languages gets one of them.
 
 To restore disfluencies in a known clean transcript, use
 `--request-option transcription_mode=verbatimize --text "Your clean transcript"`.
@@ -168,7 +175,7 @@ live microphone chunks. See [usage](../usage.md) for server options.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `language` | `en` | Whisper language code, such as `de`, `fr`, `es`, or `ja`. |
+| `language` | `en` | Whisper language code, such as `de`, `fr`, `es`, or `ja`, or `auto` to detect it. |
 | `transcription_mode` | `verbatim` | `verbatim`, `intended`, or `verbatimize` with a clean transcript supplied through `--text`. |
 | `return_timestamps` | `false` | Return word timestamps. |
 | `max_tokens` | `256` | Maximum generated tokens per window, up to 439 and limited by remaining decoder context. |

@@ -61,6 +61,13 @@ std::shared_ptr<const CrisperWhisperAssets> load_assets(const std::filesystem::p
     if (out->alignment_heads.empty()) {
         throw std::runtime_error("CrisperWhisper alignment heads are missing");
     }
+    if (const auto * languages = generation.find("lang_to_id")) {
+        for (const auto & [token, id] : languages->as_object()) {
+            if (token.size() > 4 && id.as_i64() >= 0 && id.as_i64() < out->vocabulary_size) {
+                out->languages.emplace_back(token.substr(2, token.size() - 4), static_cast<int32_t>(id.as_i64()));
+            }
+        }
+    }
     return out;
 }
 
