@@ -4,6 +4,7 @@
 #include "engine/framework/debug/profiler.h"
 #include "engine/framework/core/backend.h"
 #include "engine/framework/core/backend_weight_store.h"
+#include "engine/framework/core/progress.h"
 #include "engine/framework/modules/activation_modules.h"
 #include "engine/framework/modules/attention/scaled_dot_product_attention.h"
 #include "engine/framework/modules/linear_module.h"
@@ -2275,6 +2276,7 @@ std::vector<OmniVoiceGeneratedAudioTokens> OmniVoiceQwen3DiffusionRuntime::gener
                 : 0;
             any_fill = any_fill || fill_counts[item] > 0;
         }
+        core::report_run_progress(static_cast<double>(step) / static_cast<double>(max_steps));
         if (!any_fill) {
             continue;
         }

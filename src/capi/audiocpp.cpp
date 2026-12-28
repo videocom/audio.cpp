@@ -20,6 +20,7 @@
 
 #include "engine/framework/debug/trace.h"
 #include "engine/framework/core/backend.h"
+#include "engine/framework/core/progress.h"
 #include "engine/framework/core/module.h"
 #include "engine/framework/runtime/errors.h"
 #include "engine/framework/runtime/model.h"
@@ -309,6 +310,8 @@ struct audiocpp_session {
     std::optional<PreparedSeed> prepared_seed;
     std::shared_ptr<engine::core::RunCancellationState> run_cancellation_state =
         std::make_shared<engine::core::RunCancellationState>();
+    std::shared_ptr<engine::core::RunProgressState> run_progress_state =
+        std::make_shared<engine::core::RunProgressState>();
 
     rt::IOfflineVoiceTaskSession & offline() const {
         auto * offline = dynamic_cast<rt::IOfflineVoiceTaskSession *>(session.get());
@@ -805,6 +808,7 @@ audiocpp_status audiocpp_session_run(audiocpp_session * session,
         return fail(AUDIOCPP_ERR_NOT_AVAILABLE, "session was created in streaming mode");
     }
     auto scope = engine::core::enter_cancellable_run_scope(session->run_cancellation_state);
+    engine::core::RunProgressScope progress(session->run_progress_state);
     audiocpp_status status = guard([&] {
         RequestSeedScope seed(*session, request);
         const rt::TaskRequest empty;
@@ -828,6 +832,9 @@ audiocpp_status audiocpp_session_run(audiocpp_session * session,
         }
         g_last_error = "cancelled: run stopped by request";
         return AUDIOCPP_ERR_CANCELLED;
+    }
+    if (status == AUDIOCPP_OK) {
+        engine::core::report_run_progress(1.0);
     }
     return status;
 }
@@ -976,6 +983,18 @@ audiocpp_status audiocpp_cancel_session(audiocpp_session * session) {
         return fail(AUDIOCPP_ERR_INVALID_ARGUMENT, "session must be non-null");
     }
     engine::core::request_run_cancellation(session->run_cancellation_state);
+    return AUDIOCPP_OK;
+}
+
+/* ------------------------------------------------------------------ */
+/* Progress                                                            */
+/* ------------------------------------------------------------------ */
+
+audiocpp_status audiocpp_session_progress(const audiocpp_session * session, double * out_fraction) {
+    if (session == nullptr || out_fraction == nullptr) {
+        return fail(AUDIOCPP_ERR_INVALID_ARGUMENT, "session and out_fraction must be non-null");
+    }
+    *out_fraction = session->run_progress_state->fraction.load(std::memory_order_relaxed);
     return AUDIOCPP_OK;
 }
 

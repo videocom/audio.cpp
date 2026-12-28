@@ -1,5 +1,6 @@
 #include "engine/models/crisperwhisper/model.h"
 
+#include "engine/framework/core/progress.h"
 #include "engine/framework/modules/attention/self_attention.h"
 #include "engine/framework/modules/lookup_modules.h"
 #include "engine/framework/modules/packed_linear_weights.h"
@@ -309,6 +310,10 @@ CrisperWhisperDecodeResult CrisperWhisperEncoderDecoderRuntime::transcribe(
     result.features = frontend_.compute(padded, execution_.config().threads);
     core::write_tensor_f32(g.features, result.features.values);
     g.encoder.compute();
+    // Progress of the window: the encoder pass is about half of it; the rest goes by the tokens, about 4 a second.
+    constexpr double kEncoderShare = 0.5;
+    const double expected_tokens = std::max(1.0, 4.0 * static_cast<double>(samples.size()) / 16000);
+    core::report_run_progress(kEncoderShare);
     std::vector<float> logits, attention;
     const auto * active_prompt = &prompt;
     const auto decode_from = [&](size_t keep, std::optional<int32_t> ban_first, size_t min_new_tokens = 0,
@@ -370,6 +375,8 @@ CrisperWhisperDecodeResult CrisperWhisperEncoderDecoderRuntime::transcribe(
                 break;
             }
             result.tokens.push_back(next);
+            core::report_run_progress(kEncoderShare + (0.95 - kEncoderShare) *
+                std::min(1.0, static_cast<double>(result.tokens.size()) / expected_tokens));
             const auto offset = result.attention.size();
             result.attention.resize(offset + assets_.encoder.n_audio_ctx, 0.0f);
             for (const auto & head : g.alignment) {

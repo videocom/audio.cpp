@@ -34,6 +34,7 @@ struct Qwen3TTSGenerationOptions {
     int subtalker_top_k = 50;
     float subtalker_top_p = 1.0F;
     uint32_t seed = 1234;
+    int64_t expected_frames = 0;  // For the run's progress only; 0 means unknown.
 };
 
 // Where the target text enters the talker for prompts without reference codes: Prefill places the whole

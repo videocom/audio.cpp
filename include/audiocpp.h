@@ -51,7 +51,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define AUDIOCPP_ABI_VERSION_MAJOR 0
-#define AUDIOCPP_ABI_VERSION_MINOR 8
+#define AUDIOCPP_ABI_VERSION_MINOR 9
 #define AUDIOCPP_ABI_VERSION_PATCH 0
 
 /* Packed as (major << 16) | (minor << 8) | patch. A caller built against a
@@ -373,6 +373,21 @@ AUDIOCPP_API audiocpp_status audiocpp_session_run_batch_callback(
  * After a stop, the caller must discard the session; the model may be
  * retained. */
 AUDIOCPP_API audiocpp_status audiocpp_cancel_session(audiocpp_session * session);
+
+/* ------------------------------------------------------------------ */
+/* Progress                                                            */
+/* ------------------------------------------------------------------ */
+
+/* Added in ABI 0.9. Reads how far a session's offline run has come, from 0 to 1.
+ * This function is safe to call from another thread while the session's run
+ * is active.
+ * Returns AUDIOCPP_ERR_INVALID_ARGUMENT for NULL; otherwise AUDIOCPP_OK.
+ * The value is 0 when a run starts, never goes back during a run, and is 1
+ * once a run has succeeded. It is meant for a progress bar: a family may
+ * estimate it. A family that does not report progress goes from 0 to 1 at the
+ * end of the run.
+ * Streaming and native batch runs are not covered. */
+AUDIOCPP_API audiocpp_status audiocpp_session_progress(const audiocpp_session * session, double * out_fraction);
 
 /* ------------------------------------------------------------------ */
 /* Request                                                             */

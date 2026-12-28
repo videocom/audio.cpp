@@ -4,6 +4,7 @@
 #include "engine/framework/audio/conversion.h"
 #include "engine/framework/audio/chunking.h"
 #include "engine/framework/audio/resampling.h"
+#include "engine/framework/core/progress.h"
 #include "engine/framework/io/text.h"
 #include "engine/framework/runtime/options.h"
 #include "engine/framework/runtime/partial_text.h"
@@ -332,11 +333,17 @@ private:
         const std::vector<float> samples(audio_.begin() + span.copy_start_sample,
             audio_.begin() + span.copy_start_sample + span.valid_samples);
         const bool final_window = span.copy_start_sample + span.valid_samples >= static_cast<int64_t>(audio_.size());
-        const auto decoded = runtime_->transcribe(samples,
-            assets_->prompt(language_, transcription_mode_, context, transcript_), max_tokens_, language_,
-            single_window_ ? 0.0 : (seek_ ? final_window : next_chunk_ + 1 == chunks_.size()) ? 2.0 : 4.0,
-            transcription_mode_ == "verbatimize" ? std::vector<int32_t>{} :
-                assets_->prompt(language_, transcription_mode_ == "verbatim" ? "intended" : "verbatim", context));
+        // The part of the run this window stands for: the audio up to where the next window is expected to start.
+        const double total = static_cast<double>(std::max<size_t>(1, audio_.size()));
+        const auto decoded = [&] {
+            const core::RunProgressStage stage(static_cast<double>(span.copy_start_sample) / total,
+                final_window ? 1.0 : static_cast<double>(span.copy_start_sample + hop_) / total);
+            return runtime_->transcribe(samples,
+                assets_->prompt(language_, transcription_mode_, context, transcript_), max_tokens_, language_,
+                single_window_ ? 0.0 : (seek_ ? final_window : next_chunk_ + 1 == chunks_.size()) ? 2.0 : 4.0,
+                transcription_mode_ == "verbatimize" ? std::vector<int32_t>{} :
+                    assets_->prompt(language_, transcription_mode_ == "verbatim" ? "intended" : "verbatim", context));
+        }();
         const auto & words = decoded.words;
         size_t keep = words.size();
         std::optional<int64_t> next_start;
@@ -401,6 +408,9 @@ private:
                 " next_sec=" + (next_start ? seconds(*next_start) : std::string("end")) : std::string()));
         if (next_start) {
             chunks_.push_back(make_span(*next_start));
+        }
+        if (next_start) {
+            core::report_run_progress(static_cast<double>(*next_start) / total);
         }
         ++next_chunk_;
     }
