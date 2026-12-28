@@ -1,5 +1,7 @@
 <script lang="ts">
   import { browser } from '$app/environment';
+  import AudioExport from '$lib/AudioExport.svelte';
+  import { supportsMp3, encodeMp3 } from '$lib/api';
   import { onDestroy, onMount } from 'svelte';
   import { AudioLines, Code, FileText, FolderOpen, MessageSquare, Mic, Play, RefreshCw, SlidersHorizontal, Square, Trash2, User, Users, Video } from '@lucide/svelte';
   import { browserDecodeToWav, concatenateAudioBlobs } from '$lib/audio';
@@ -38,6 +40,7 @@
   import { base64Bytes } from '$lib/media/pcm_wav';
   import { sessionOptionsMatch } from '$lib/session_drift';
   import MediaPreview from '$lib/MediaPreview.svelte';
+  import MusicArtifacts from '$lib/models/MusicArtifacts.svelte';
   import LoraControls from '$lib/LoraControls.svelte';
   import VoicePicker from '$lib/VoicePicker.svelte';
   import { defaultChunkBudget, splitTtsChunks } from '$lib/text';
@@ -146,6 +149,43 @@
   let advancedValues: Record<string, unknown> = {};
   let paramSpecs: ParamSpec[] = [];
   let outputAudio: AudioOutput[] = [];
+  let mp3Available = false;
+  let exporting = false;
+  let exportFormat: 'wav' | 'mp3' = 'wav';
+  let mp3Mode: 'cbr' | 'vbr' = 'cbr';
+  let mp3Bitrate = 320;
+  let mp3Quality = 2;
+  const exportKey = 'audiocpp.ui.audioExport';
+
+  $: if (mp3Available) {
+    localStorage.setItem(exportKey, JSON.stringify({ exportFormat, mp3Mode, mp3Bitrate, mp3Quality }));
+  }
+
+  function exportMp3(blob: Blob) {
+    return encodeMp3(blob, mp3Mode === 'cbr'
+      ? { mp3_mode: mp3Mode, mp3_bitrate: mp3Bitrate }
+      : { mp3_mode: mp3Mode, mp3_quality: mp3Quality });
+  }
+
+  async function downloadMp3(output: AudioOutput,
+    filename = `${outputModelId}-${selectedGenerationId || 'output'}-${output.id}.mp3`) {
+    exporting = true;
+    autoSaveWarning = '';
+    try {
+      const wav = output.blob ?? (output.url.startsWith('blob:')
+        ? await (await fetch(output.url)).blob() : dataUrlToBlob(output.url, 'audio/wav'));
+      if (!wav) throw new Error('Original audio unavailable.');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await exportMp3(wav));
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch (error) {
+      autoSaveWarning = `MP3 export failed: ${error instanceof Error ? error.message : error}`;
+    } finally {
+      exporting = false;
+    }
+  }
   let outputArtifacts: Array<{ id: string; url: string; extension: string; mime: string; blob?: Blob }> = [];
   let outputText = '';
   let outputJson = '';
@@ -254,7 +294,7 @@
     'cosyvoice3',
     'firered_audio',
     'fireredtts3',
-    'irodori_tts',
+    'irodori_tts', 'irodori_tts_v5', 'deformer', 'overtone',
     'kitten_tts2',
     'kokoro_tts',
     'meanvc2',
@@ -394,6 +434,12 @@
 
   type WorkflowId = typeof workflowTabs[number]['id'];
 
+  // Include cloning, singing conversion and speech-to-speech before the first auto-save.
+  const audioExportTasks = new Set<string>(workflowTabs
+    .filter(tab => tab.id !== 'asr' && tab.id !== 'analysis')
+    .flatMap(tab => [...tab.tasks]));
+  audioExportTasks.add('enh');
+
   interface ModelGroup {
     family: string;
     label: string;
@@ -408,6 +454,7 @@
     haas_asr: 'Haas Japanese ASR', fluid_speech: 'Fluid Speech Pro', lfm_d1_omni: 'd1-Omni audio decisions',
     nemotron_transcribe: 'Nemotron 3.5 Transcribe', phonon2_asr: 'Phonon-2 ASR',
     voxmel_tts: 'VoxMel', tiny_voca: 'tiny-voca', soulx_singer: 'SoulX-Singer', rosvot: 'ROSVOT',
+    beat_this: 'Beat This!',
     ditto: 'DITTO', talkinghead: 'TalkingHead', kale_tts: 'Kale-TTS',
     kitten_tts: 'KittenTTS', gradium_phonon: 'Gradium Phonon', pocket_tts: 'PocketTTS',
     m5_tts: 'M5-TTS', pocket_tts_small: 'PocketTTS Small', underdog_bark3: 'Underdog Bark 3',
@@ -619,7 +666,7 @@
     selected?.family === 'chatterbox_turbo' || selected?.family === 'maya1' || selected?.family === 'kugelaudio' || selected?.family === 'voxtral_tts' ||
     (selected?.family === 'lfm2_audio' && !selected?.builtin_voices?.length)
   ) && selected?.task === 'tts';
-  $: needsSource = ['asr', 'vc', 'svc', 's2s', 'sep', 'vad', 'diar', 'align', 'midi', 'turn', 'wake', 'cls'].includes(selected?.task) ||
+  $: needsSource = ['asr', 'vc', 'svc', 's2s', 'sep', 'vad', 'diar', 'align', 'spk', 'midi', 'turn', 'wake', 'cls'].includes(selected?.task) ||
     isFireRedAudioEdit || selected?.family === 'liveavatar' || selected?.family === 'latentsync' || selected?.family === 'soulx_flashhead' || selected?.family === 'ditto' || selected?.family === 'talkinghead' ||
     (['auk', 'mulacover'].includes(selected?.family) && selected?.task === 'gen');
   $: acceptsSource = needsSource || (selected?.task === 'gen' && !['moss_soundeffect', 'ace_music'].includes(selected.family) && !replacesGenericControls.genSource);
@@ -660,7 +707,7 @@
   // from another model is not sent.
   $: usesFixedChatPrompt = ['lfm2_audio', 'lfm3_audio', 'haru'].includes(selected?.family) && selected?.task === 's2s';
   $: showsText = ['tts', 'clon', 'gen', 's2s', 'align', 'vdes'].includes(selected?.task) &&
-    !['apollo', 'universr', 'builtin_audio_utils', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon'].includes(selected?.family) &&
+    !['apollo', 'overtone', 'universr', 'builtin_audio_utils', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon'].includes(selected?.family) &&
     !usesFixedChatPrompt && !replacesGenericControls.text;
   $: supportsLiveAsr = selected?.task === 'asr' &&
     ['voxtral_realtime', 'nemotron_asr', 'higgs_audio_stt', 'sense_asr', 'vibevoice_asr_streaming', 'confucius4_r2t2'].includes(selected?.family);
@@ -1640,9 +1687,10 @@
 
   async function stagedPath(file: File | null): Promise<string | undefined> {
     if (!file) return undefined;
-    const targetSampleRate = selected.family === 'rosvot' ? 24000 : selected.task === 'sep' || selected.family === 'apollo'
+    const targetSampleRate = selected.family === 'beat_this' ? 22050
+      : selected.family === 'rosvot' ? 24000 : selected.task === 'sep' || selected.family === 'apollo'
       ? 44100
-      : ['asr', 'vad', 'diar', 'align', 'midi', 'wake', 'cls'].includes(selected.task) ? 16000 : undefined;
+      : ['asr', 'vad', 'diar', 'align', 'spk', 'midi', 'wake', 'cls'].includes(selected.task) ? 16000 : undefined;
     const wav = await browserDecodeToWav(file, targetSampleRate);
     return uploadWav(wav, aborter?.signal);
   }
@@ -1679,6 +1727,8 @@
       .filter(([name, value]) => {
         const spec = paramSpecs.find((candidate) => candidate.name === name);
         if (spec?.scope === 'session') return false;
+        if ((selected.family === 'ace_music' || usesYue2Request) && name === 'stop_after' && useStreamOutput) return false;
+        if (selected.family === 'ace_music' && name === 'abc' && !String(value).trim()) return false;
         if (value === '' && spec && spec.default === undefined) return false;
         if (selected?.family === 'canary_asr' && name === 'target_language' && value === '') return false;
         if (selected?.family === 'universr' && name === 'input_sample_rate' && value === '') return false;
@@ -2232,8 +2282,8 @@
         const blob = item.blob ?? dataUrlToBlob(item.url, 'audio/wav');
         if (!blob) throw new Error(`Audio output "${item.id}" is unavailable for auto-save.`);
         files.push({
-          filename: `${stem}-${sanitizeFilenameSegment(item.id, 'audio')}.wav`,
-          blob
+          filename: `${stem}-${sanitizeFilenameSegment(item.id, 'audio')}.${exportFormat}`,
+          blob: exportFormat === 'mp3' ? await exportMp3(blob) : blob
         });
       }
       for (const artifact of params.artifacts) {
@@ -2282,7 +2332,7 @@
         await playback.begin();
         for (const audio of pending) {
           if (generation !== playbackGeneration) return;
-          await playback.push(audio);
+          await playback.push(audio, true);
           if (generation !== playbackGeneration) return;
           streamedAudioPlayed = true;
         }
@@ -2317,7 +2367,7 @@
         }
         try {
           await livePlaybackStart;
-          await playback.push(base64Bytes(audio).buffer);
+          await playback.push(base64Bytes(audio).buffer, true);
           streamedAudioPlayed = true;
         }
         catch (error) {
@@ -2469,8 +2519,8 @@
         const effectiveChunkBudget = Math.max(40, chunkBudget);
         if (selected.family === 'voxcpm2') options.text_chunk_size = effectiveChunkBudget;
         // Keep model-owned voice conditioning across chunks inside one request.
-        if (['ming3_tts', 'zonos2', 'zonos3', 'm5_tts', 'voxmel_tts', 'tiny_voca', 'longcat_audiodit2'].includes(selected.family) && longText) options.text_chunk_size = effectiveChunkBudget;
-        const chunks = longText && selected.task !== 'vdes' && !['moss_ttsd', 'ming3_tts', 'zonos2', 'zonos3', 'm5_tts', 'voxmel_tts', 'tiny_voca', 'longcat_audiodit2'].includes(selected.family)
+        if (['ming3_tts', 'zonos2', 'zonos3', 'zonos3_small', 'm5_tts', 'voxmel_tts', 'tiny_voca', 'longcat_audiodit2'].includes(selected.family) && longText) options.text_chunk_size = effectiveChunkBudget;
+        const chunks = longText && selected.task !== 'vdes' && !['moss_ttsd', 'ming3_tts', 'zonos2', 'zonos3', 'zonos3_small', 'm5_tts', 'voxmel_tts', 'tiny_voca', 'longcat_audiodit2'].includes(selected.family)
           ? splitTtsChunks(text, effectiveChunkBudget)
           : [text];
         const audioChunks: Blob[] = [];
@@ -2483,14 +2533,14 @@
             model: selected.id,
             input: chunks[index],
             language: selected.family === 'longcat_audiodit2' ? undefined : ['moss_ttsd', 'moss_voicegen'].includes(selected.family) ? mossLanguage : language,
-            seed: chunkSeed(resolvedSeed, index),
+            seed: selected.family === 'chotu_tts' ? undefined : chunkSeed(resolvedSeed, index),
             options
           };
           if (supportsMaxTokens(selected) && !['kugelaudio', 'voxtral_tts'].includes(selected.family)) body.max_tokens = maxTokens;
           if (voiceRef) body.voice_ref = voiceRef;
           else if (quickStartVoice) body.voice = demoVoiceSources[quickStartVoice] || quickStartVoice;
           else if (selected.default_voice) body.voice = selected.default_voice;
-          if (referenceText.trim() && supportsRequestOption(selected, 'reference_text')) {
+          if (needsVoice && referenceText.trim() && supportsRequestOption(selected, 'reference_text')) {
             body.reference_text = referenceText;
           }
           if (selected.task === 'vdes' && instructions.trim()) {
@@ -2562,8 +2612,8 @@
       } else {
         if (needsSource && !audio) throw new StatusWarning('Choose a source audio file.');
         const request: Record<string, unknown> = { options };
-        if (['gen', 's2s', 'align'].includes(selected.task) && text.trim() && !usesYue2Request && !usesFixedChatPrompt && !['apollo', 'universr', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon', 'mossformer2'].includes(selected.family)) request.text = text;
-        if (['gen', 's2s', 'align'].includes(selected.task) && language.trim() && !usesYue2Request && !['apollo', 'universr', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon', 'haru', 'magenta_realtime_3'].includes(selected.family)) request.language = language;
+        if (['gen', 's2s', 'align'].includes(selected.task) && text.trim() && !usesYue2Request && !usesFixedChatPrompt && !['apollo', 'overtone', 'universr', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon', 'mossformer2'].includes(selected.family)) request.text = text;
+        if (['gen', 's2s', 'align'].includes(selected.task) && language.trim() && !usesYue2Request && !['apollo', 'overtone', 'universr', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon', 'haru', 'magenta_realtime_3'].includes(selected.family)) request.language = language;
         if (selected.task === 'gen') {
           if (usesYue2Request) {
             request.lyrics = lyrics.trim();
@@ -3007,6 +3057,17 @@
   }
 
   onMount(async () => {
+    void supportsMp3().then((available) => {
+      if (!available) return;
+      try {
+        const saved = JSON.parse(localStorage.getItem(exportKey) || '{}');
+        if (saved.exportFormat === 'mp3') exportFormat = 'mp3';
+        if (saved.mp3Mode === 'vbr') mp3Mode = 'vbr';
+        if ([64,96,128,160,192,224,256,320].includes(saved.mp3Bitrate)) mp3Bitrate = saved.mp3Bitrate;
+        if (Number.isInteger(saved.mp3Quality) && saved.mp3Quality >= 0 && saved.mp3Quality <= 9) mp3Quality = saved.mp3Quality;
+      } catch { /* Ignore invalid preferences. */ }
+      mp3Available = true;
+    });
     try {
       loadUiConfiguration();
     } catch (error) {
@@ -3289,6 +3350,10 @@
         {:else if modelStudioPanel}
           <svelte:component
               this={modelStudioPanel}
+              saveReplyMp3={exportFormat === 'mp3'
+                ? (url: string, name: string) => downloadMp3({ url, id: name }, name + '.mp3')
+                : undefined}
+              {exporting}
               task={selected.task}
               bind:lyrics
               bind:seed
@@ -3341,7 +3406,7 @@
         {/if}
 
         <div class="field-grid">
-          {#if ['tts', 'clon', 'asr', 'gen', 's2s', 'align', 'vdes'].includes(selected.task) && !replacesGenericControls.language && !['apollo', 'universr', 'moss_transcribe_diarize', 'builtin_audio_utils', 'sam_audio', 'samsone', 'gigaam_asr', 'maya1', 'owsm', 'owsm_ctc', 'index_echo', 'audio_flamingo', 'kugelaudio', 'reuse', 'realtime_reuse', 'voice_isolator', 'haas_asr', 'fluid_speech', 'phonon2_asr', 'underdog_bark3', 'sidon', 'hviske_asr_v6', 'voxtral_tts', 'zonos2', 'zonos3', 'longcat_audiodit2', 'haru', 'magenta_realtime_3'].includes(selected.family)}
+          {#if ['tts', 'clon', 'asr', 'gen', 's2s', 'align', 'vdes'].includes(selected.task) && !replacesGenericControls.language && !['apollo', 'overtone', 'universr', 'moss_transcribe_diarize', 'builtin_audio_utils', 'sam_audio', 'samsone', 'gigaam_asr', 'maya1', 'owsm', 'owsm_ctc', 'index_echo', 'audio_flamingo', 'kugelaudio', 'reuse', 'realtime_reuse', 'voice_isolator', 'haas_asr', 'fluid_speech', 'phonon2_asr', 'underdog_bark3', 'sidon', 'hviske_asr_v6', 'voxtral_tts', 'zonos2', 'zonos3', 'zonos3_small', 'longcat_audiodit2', 'haru', 'magenta_realtime_3'].includes(selected.family)}
             <div>
               <label for="language">{tr('request.language')} {#if !asrLanguages[selected.family]}<span>{tr('request.autoLanguage')}</span>{/if}</label>
               {#if ['moss_ttsd', 'moss_voicegen'].includes(selected.family)}
@@ -3355,7 +3420,7 @@
               {/if}
             </div>
           {/if}
-          {#if ['tts', 'clon', 'gen', 's2s', 'vdes'].includes(selected.task) && !replacesGenericControls.seed && !['apollo', 'builtin_audio_utils', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon', 'mossformer2'].includes(selected.family)}
+          {#if ['tts', 'clon', 'gen', 's2s', 'vdes'].includes(selected.task) && !replacesGenericControls.seed && !['chotu_tts', 'apollo', 'builtin_audio_utils', 'reuse', 'realtime_reuse', 'voice_isolator', 'sidon', 'mossformer2'].includes(selected.family)}
             <div>
               <label for="seed">{tr('request.seed')} <span>{tr('request.randomSeed')}</span></label>
               <input id="seed" type="number" min="-1" max="4294967295" step="1" bind:value={seed} />
@@ -3545,6 +3610,13 @@
           </div>
         {/if}
 
+        {#if selected.family === 'ace_music' || usesYue2Request}
+          {#key selected.id}
+            <MusicArtifacts ace={selected.family === 'ace_music'} streaming={useStreamOutput}
+              busy={running || loadingModel} bind:values={advancedValues} />
+          {/key}
+        {/if}
+
         {#if loraParamSpecs.length}
           <LoraControls specs={loraParamSpecs} values={advancedValues}
             editable={server?.ui_management === true && !isConfiguredEntry(selected)}
@@ -3605,6 +3677,10 @@
           </details>
         {/if}
 
+        {#if mp3Available && (audioExportTasks.has(selected.task) || outputAudio.length)}
+          <AudioExport bind:format={exportFormat} bind:mode={mp3Mode} bind:bitrate={mp3Bitrate}
+            bind:quality={mp3Quality} disabled={running || exporting} />
+        {/if}
         {#if !usesPanelRequest || selected.task !== 'asr'}
           <div class="studio-request-actions studio-playback-controls">
             {#if !usesPanelRequest && canStreamOutput}
@@ -3677,7 +3753,14 @@
           <div class="audio-list">
             {#each outputAudio as output}
               <article>
-                <div><strong>{output.id}</strong><a href={output.url} download={`${outputModelId}-${selectedGenerationId || 'output'}-${output.id}.wav`}>{tr('result.saveWav')}</a></div>
+                <div>
+                  <strong>{output.id}</strong>
+                  {#if exportFormat === 'mp3'}
+                    <button type="button" disabled={exporting} on:click={() => downloadMp3(output)}>Save MP3</button>
+                  {:else}
+                    <a href={output.url} download={`${outputModelId}-${selectedGenerationId || 'output'}-${output.id}.wav`}>{tr('result.saveWav')}</a>
+                  {/if}
+                </div>
                 <audio controls src={output.url}></audio>
               </article>
             {/each}

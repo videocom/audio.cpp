@@ -14,8 +14,8 @@
 #elif defined(TEXT_CODEPOINT_MODEL_REVERB)
 #include "engine/community_models/reverb/frontend.h"
 #elif defined(TEXT_CODEPOINT_MODEL_ZONOS3)
-#include "engine/community_models/zonos3/textnorm.h"
-#include "engine/community_models/zonos3/tokenizer.h"
+#include "engine/community_models/zonos3/shared/textnorm.h"
+#include "engine/community_models/zonos3/shared/tokenizer.h"
 #elif defined(TEXT_CODEPOINT_MODEL_F5_TTS)
 #include "engine/community_models/f5_tts/synthesize.h"
 #elif defined(TEXT_CODEPOINT_MODEL_SANOTTS)
@@ -124,6 +124,9 @@ int main(int argc, char ** argv) {
         const auto inputs = corpus();
 #if defined(TEXT_CODEPOINT_MODEL_SOPRO_TTS)
         namespace model = engine::community_models::sopro_tts;
+        engine::test::require(model::normalize_text("  <|lang_de|>\u00a0<|voice|>ß ist…") ==
+            "<|lang_de|> <|voice|> SS ist...", "Sopro preserves tags and capitalizes the spoken body");
+        engine::test::require(model::normalize_text("  élève\u202f!  ") == "Élève!", "Sopro French spacing");
         check("sopro_normalize", inputs, model::normalize_text, repeats);
         check("sopro_chunks", inputs, [](const auto & text) { return model::split_text(text, 160); }, repeats);
 #elif defined(TEXT_CODEPOINT_MODEL_INFLECT_V2)

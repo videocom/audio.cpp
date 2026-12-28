@@ -13,9 +13,19 @@ follow Python Irodori-TTS `InferenceRuntime` with one candidate.
 | v5 Small | `tts`, `clon`, `vdes` | Rectified flow, 40 steps, classifier-free guidance |
 | v5 Small MF | `tts`, `clon` | MeanFlow, 4 steps, no runtime guidance |
 
+## GGUF packages
+
+Choose one file from [Irodori-TTS-v5-Small-GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Irodori-TTS-v5-Small-GGUF).
+Each package includes the tokenizer, text encoder and codec.
+
+| Checkpoint | Q8_0 | F16 |
+|---|---|---|
+| RF | `irodori-tts-v5-small-q8_0.gguf` (default) | `irodori-tts-v5-small-f16.gguf` |
+| MeanFlow | `irodori-tts-v5-small-mf-q8_0.gguf` | `irodori-tts-v5-small-mf-f16.gguf` |
+
 ## Convert
 
-There is no published package. Convert the downloaded checkpoint together with
+To build a package locally, convert the downloaded checkpoint together with
 the Semantic-DACVAE codec; the converter embeds the model and text encoder
 configurations stored in the checkpoint's metadata and the
 `tokenizer/tokenizer.json` next to `model.safetensors`:
@@ -164,6 +174,8 @@ captions, so it rejects `instruct`; reference audio, speaker embeddings and
 
 | Option | Default | Meaning |
 |---|---:|---|
+| `irodori_tts_v5.lora` | unset | PEFT LoRA adapter directory or `adapter_model.safetensors`; see [LoRA adapters](#lora-adapters). |
+| `irodori_tts_v5.lora_scale` | `1` | Multiplier for the adapter's low-rank updates. |
 | `irodori_tts_v5.weight_type` | `native` | Model weight storage type: `native`, `f32`, `f16`, `bf16`, `q8_0`. |
 | `irodori_tts_v5.codec_weight_type` | `native` | DACVAE codec weight storage type. |
 | `irodori_tts_v5.codec_backend` | `same` | `cpu` runs the codec on the CPU. |
@@ -178,6 +190,45 @@ The codec decodes the whole latent and encodes the whole reference in one
 graph, so its activation memory grows with the audio length; the chunk options
 bound it as described for
 [`irodori_tts`](irodori_tts.md#bounding-codec-memory).
+
+## LoRA adapters
+
+Session option `irodori_tts_v5.lora` loads a PEFT LoRA adapter written by the
+Irodori-TTS trainer: a directory holding `adapter_config.json` and
+`adapter_model.safetensors`, or that safetensors file with its config beside it.
+The adapter must come from the same v5 checkpoint family as the model file. The
+trainer's `lora_r`, `lora_alpha`, `lora_bias` `none` or `all`, every
+`lora_target_modules` preset, regular expression or suffix list, and
+`lora_modules_to_save` (the Duration Predictor by default) are supported; DoRA,
+QALoRA, a PEFT `lora_bias` inside the LoRA layer and transposed
+(`fan_in_fan_out`) factors are rejected. The v5 Small MF checkpoint takes the
+same adapters as v5 Small.
+
+```bash
+audiocpp_cli --task tts --family irodori_tts_v5 \
+  --model models/irodori-tts-v5-small-q8_0.gguf \
+  --backend cuda --language ja \
+  --text "こんにちは、これは学習した声です。" \
+  --session-option irodori_tts_v5.lora=adapters/my-voice \
+  --out out.wav
+```
+
+The adapter is merged into the weights while the session loads them, before
+the conversion to `irodori_tts_v5.weight_type`, and the model file is not
+changed. A session therefore holds one adapter: use another adapter, or none,
+by creating a new session.
+
+`irodori_tts_v5.lora_scale` (default `1`) multiplies the low-rank updates only.
+The modules the adapter saved whole (`modules_to_save`, including bare
+parameters such as `duration_predictor.null_speaker`) always replace the base
+ones, whatever the scale, and so do the biases of `lora_bias` `all`; leave the
+adapter out to get the base model. Python Irodori-TTS has no strength setting,
+so `1` is what it runs.
+
+An adapter whose tensors are missing from the checkpoint or have other shapes,
+one that leaves part of a saved module out, and one whose saved
+`duration_predictor.bracket_codes` table differs from the model's are
+rejected as invalid session options.
 
 ## Validation
 
@@ -198,6 +249,7 @@ codec windows, so it differs from offline output by float rounding.
 ## Limitations
 
 - No published package; convert locally.
-- No reference cache across requests and no LoRA adapters.
+- No reference cache across requests.
+- One LoRA adapter per session; it is merged at load.
 - A request returns a single waveform; Python's `num_candidates` has no
   equivalent.

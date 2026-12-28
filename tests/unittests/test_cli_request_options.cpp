@@ -40,6 +40,23 @@ uint64_t parse_seed(const std::string & value) {
     return *parsed;
 }
 
+void test_memory_saver_levels() {
+    const auto parse = [](const std::string & value) {
+        return engine::runtime::parse_int_option({{"mem_saver_level", value}}, {"mem_saver_level"});
+    };
+    for (int level : {-1, 0, 1, 2, 3, 42})
+        engine::test::require(parse(std::to_string(level)) == level, "integer level must pass through unchanged");
+    engine::test::require(!parse("").has_value(), "empty session option is unset");
+    for (auto value : {"true", "balanced", "1.5", "2x"}) {
+        try {
+            (void) parse(value);
+        } catch (const engine::runtime::InvalidRequestError &) {
+            continue;
+        }
+        throw std::runtime_error(std::string("accepted invalid memory saver level: ") + value);
+    }
+}
+
 void require_seed_rejected(const std::string & value) {
     try {
         (void) parse_seed(value);
@@ -1051,6 +1068,7 @@ int main() {
     test_float_numbers_keep_json_formatting();
     test_unsafe_integer_numbers_are_not_silently_rounded();
     test_malformed_seeds_are_invalid_requests();
+    test_memory_saver_levels();
     test_random_seed_resolution();
     test_audio_only_language_is_request_option();
     test_audio_chunk_shortcut_uses_canonical_name();

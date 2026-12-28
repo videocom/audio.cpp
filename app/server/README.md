@@ -551,6 +551,11 @@ peak workspace of every inference.
 > needed by one model. `lazy_load` changes when loading happens; it does not make
 > a model smaller. The first request after an unload pays the load cost again.
 
+On Windows, [GGUF weight mapping](../../docs/gguf.md#weight-mapping) defaults to
+short-lived tensor views to reduce peak RAM during loading. Set
+`"load_options": { "gguf_mapping": "full" }` on a model to use the original
+whole-file reader.
+
 ### Logging and request limits
 
 Start with `--log --log-file server.log` when diagnosing failures. Request-body
@@ -573,7 +578,8 @@ its own [incremental body limits](api.md#post-v1audiotranscriptionslive).
 
 The default runtime runs one request per model at a time. Top-level
 `busy_timeout_ms` limits waiting for a busy model; it does **not** cancel an
-inference already running on the backend. Requests that cannot acquire the
+inference already running on the backend. [Closing the connection](#client-disconnects)
+does. Requests that cannot acquire the
 model within the policy return HTTP 503 (`server_busy`), or an error event if
 streaming headers have already been sent. The default is `300000` (5 minutes);
 `0` disables the guard. Set it above the slowest legitimate inference for that
@@ -599,6 +605,48 @@ A request may ask for a **shorter** bound than the model's ceiling but never a l
 ```
 
 Here `asr` inherits 300000, a request to `music` asking for `60000` waits 60 s, and one asking for `999999` is clamped to 900000.
+
+### Client disconnects
+
+By default, a non-streaming run whose client has closed the connection still runs
+to the end, and the next request to that model waits for it. Set the top-level
+`"cancel_on_disconnect": true` to stop the run and free the model instead. A
+request still waiting for a busy model is then dropped when its turn comes.
+
+The WebUI's Cancel button needs this setting, so asking for the UI (`--ui`, or
+`"ui": true` in the config) turns it on for every client of that server. A server
+whose UI is only on by default leaves it off. An explicit `true` or `false` always
+wins.
+
+With the setting on, in the default runtime:
+
+- On CPU the current graph is aborted. On other backends the run stops before
+  its next graph, so a model that runs as one graph finishes it first.
+- An interrupted offline session cannot be reused. The model stays loaded, and
+  its next request creates a new session, which uploads the weights again.
+- Each offline run gets a thread that checks the connection every 100 ms.
+- Streaming responses already stop at the first failed write. The batch routes
+  and `--parallel-jobs` are unchanged.
+- A client that half-closes its socket after sending the request, as `nc -N`
+  does, counts as disconnected.
+
+### Stalled streaming clients
+
+A streamed response is written while its model is held. By default, a client that
+stays connected but stops reading keeps the model busy until it reads again or
+disconnects. Set the top-level `"stream_send_timeout_ms": 30000` to drop a client
+that accepts no data for that long. The connection is closed without the final
+chunk, so the client can tell that the response is incomplete.
+
+- This covers every streamed response of the default runtime. The live routes use
+  [`live_ingest.send_timeout_ms`](api.md#post-v1audiotranscriptionslive) instead,
+  which is on by default. `--parallel-jobs` ignores this setting.
+- The limit applies to one send. Dropping a client can take a few seconds more than
+  twice the limit, because a send that moved some bytes before it stalled is tried
+  once more, and the system can restart its timer.
+- A client that plays audio as it arrives can make a send wait for several seconds,
+  because TCP reports free space only after a good part of the receive buffer has
+  been read. Keep the limit well above 10 s for such clients.
 
 ### Offline and streaming sessions
 

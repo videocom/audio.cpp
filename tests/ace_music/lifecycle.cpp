@@ -32,19 +32,19 @@ int main(int argc, char ** argv) {
         debug::configure_logging({true, log});
         options.backend = {minitts::cli::parse_backend(backend), 0, 8};
         if (direct_output_conv)
-            options.options["decoder_direct_output_conv"] = "true";
+            options.options["ace_music.vae_direct_output_conv"] = "true";
         if (mem_saver)
-            options.options["mem_saver"] = "true";
+            options.options["ace_music.mem_saver"] = "true";
         if (tile_frames)
-            options.options["decoder_tile_frames"] = *tile_frames;
+            options.options["ace_music.vae_tile_frames"] = *tile_frames;
         json::Value::Object plan;
         if (encoder_backend)
             plan["text_encoder"] = json::Value::make_object({
                 {"backend", json::Value::make_string(*encoder_backend)}});
         if (decoder)
-            plan["decoder"] = json::Value::make_object({{"impl", json::Value::make_string(*decoder)}});
+            plan["vae"] = json::Value::make_object({{"impl", json::Value::make_string(*decoder)}});
         if (decoder || encoder_backend)
-            options.options["exec_plan"] = json::stringify(json::Value::make_object(std::move(plan)));
+            options.options["ace_music.exec_plan"] = json::stringify(json::Value::make_object(std::move(plan)));
         auto registry = rt::make_default_registry();
         rt::ModelLoadRequest load;
         load.model_path = path;

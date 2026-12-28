@@ -4,15 +4,20 @@
 |---|---|---|---|
 | Apollo | `apollo` | `s2s` music restoration | [Apollo](models/apollo.md) |
 | AudioSR | `audiosr` | `s2s` audio super-resolution | [AudioSR](#audiosr) |
+| Beat This! | `beat_this` | `midi` beat and downbeat tracking | [Beat This!](models/beat_this.md) |
 | BS-RoFormer | `bs_roformer` | `sep` | [BS-RoFormer](#bs-roformer) |
 | Built-in audio utilities | `builtin_audio_utils` | `s2s` denoise/enhance/super-resolution | [Built-in audio utilities](#built-in-audio-utilities) |
 | Chatterbox | `chatterbox` | `vc` (also TTS and cloning) | [Chatterbox](tts.md#chatterbox) |
 | ControlFoley | `controlfoley` | `gen` Foley/SFX generation | [ControlFoley](#controlfoley) |
 | CosyVoice3 | `cosyvoice3` | `vc` (also TTS and cloning) | [CosyVoice3](models/cosyvoice3.md#voice-conversion) |
 | DBS | `dbs` | `sep` dialogue/music/SFX | [DBS](models/dbs.md) |
+| DeFormer | `deformer` | `sep` 12 instrument-family stems | [DeFormer](models/deformer.md) |
 | Dettato (experimental) | `dettato` | `midi` multi-instrument audio transcription | [Dettato](models/dettato.md) |
+| DialogueSidon2 | `dialogue_sidon2` | `sep` two-speaker dialogue separation and restoration | [DialogueSidon2](models/dialogue_sidon2.md) |
 | GTCRN | `gtcrn`, `gtcrn_dns3`, `gtcrn_vctk`, `gtcrn_streaming` | framework denoise utility API | [GTCRN](#gtcrn) |
+| Haru | `haru` | `s2s` full-duplex conversation | [Haru](community_models/haru.md) |
 | HTDemucs | `htdemucs` | `sep` | [HTDemucs](#htdemucs) |
+| HTDemucs 6-stem | `htdemucs_6stems` | `sep` | [HTDemucs 6-stem](#htdemucs-6-stem) |
 | LFM2.5-Audio | `lfm2_audio` | `s2s` spoken chat (also `asr`, `tts`) | [LFM2.5-Audio](models/lfm2_audio.md) |
 | LFM3-Audio | `lfm3_audio` | `s2s` spoken chat (also `asr`, `tts`) | [LFM3-Audio](models/lfm3_audio.md) |
 | MeanVC2 | `meanvc2` | `vc` | [MeanVC2](#meanvc2) |
@@ -21,6 +26,7 @@
 | MioCodec | `miocodec` | `vc`, `s2s` | [MioCodec](#miocodec) |
 | MossFormer2 | `mossformer2` | `sep` speech separation, `s2s` enhancement/super-resolution | [MossFormer2](models/mossformer2.md) |
 | MuScriptor | `muscriptor` | audio to MIDI/events | [MuScriptor](#muscriptor) |
+| Overtone | `overtone` | `s2s` stereo bandwidth extension | [Overtone](models/overtone.md) |
 | PersonaPlex | `personaplex` | `s2s` | [PersonaPlex](#personaplex) |
 | Real-time RE-USE | `realtime_reuse` | Offline / streaming `s2s` speech restoration | [Real-time RE-USE](models/realtime_reuse.md) |
 | RE-USE | `reuse` | `s2s` speech restoration | [RE-USE](models/reuse.md) |

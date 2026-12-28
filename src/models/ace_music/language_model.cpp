@@ -1,14 +1,17 @@
 #include "engine/models/ace_music/language_model.h"
 #include "engine/models/ace_music/hybrid_stack.h"
 
+#include "engine/framework/core/backend.h"
 #include "engine/framework/core/backend_weight_store.h"
 #include "engine/framework/core/prepared_graph.h"
+#include "engine/framework/debug/trace.h"
 #include "engine/framework/modules/linear_module.h"
 #include "engine/framework/modules/lookup_modules.h"
 #include "engine/framework/modules/structural_modules.h"
 #include "engine/framework/modules/weight_binding.h"
 
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 
@@ -20,12 +23,30 @@ using core::TensorValue;
 struct Inputs {
     TensorValue tokens, positions, indices, mask, logits;
 };
+
+// embed_tokens is both the lookup table and the tied output head, so probe
+// get_rows and mul_mat at the real shape: a backend can reject the native
+// tensor on size alone (e.g. Vulkan's maxStorageBufferRange on integrated
+// GPUs) even though it supports both ops for smaller tensors. Probe both
+// the single-token step shape and a multi-token prefill shape, as the
+// graph uses both.
+bool backend_runs_embedding(ggml_backend_t backend, assets::TensorStorageType storage_type,
+                            int64_t width, int64_t vocab_size) {
+    const auto type = assets::ggml_type_for_tensor_storage(storage_type);
+    for (const int64_t steps : {int64_t{1}, int64_t{32}}) {
+        if (!core::supports_embedding(backend, type,
+                {width, vocab_size, steps, core::EmbeddingUsage::TiedOutput}))
+            return false;
+    }
+    return true;
+}
 } // namespace
 
 class LanguageModel::Impl {
 public:
     core::ExecutionContext & execution;
     std::shared_ptr<const Assets> assets;
+    bool stage_release;
     HybridStack stack;
     core::BackendWeightStore store;
     TensorValue embedding, initial, scale, decay;
@@ -36,14 +57,51 @@ public:
     Inputs prefill_inputs, step_inputs;
     int64_t batch = 1, depth = 0, capacity = 0, prompt_steps = 0, valid = 0, logits_offset = 0, logits_count = 0;
 
-    Impl(core::ExecutionContext & e, std::shared_ptr<const Assets> a, assets::TensorStorageType storage, bool packed_projections)
-        : execution(e), assets(std::move(a)),
+    Impl(core::ExecutionContext & e, std::shared_ptr<const Assets> a, assets::TensorStorageType storage, bool packed_projections, bool staged)
+        : execution(e), assets(std::move(a)), stage_release(staged),
           stack(e, *assets->lm, assets->language_model, "model.language_model", "model.language_model.norm",
-                StackKind::Causal, storage, packed_projections),
-          store(e.backend(), e.backend_type(), "ace_music.lm.embedding.weights", 2 * 1024 * 1024) {
+                StackKind::Causal, storage, packed_projections, staged),
+          store(e.backend(), e.backend_type(), "ace_music.lm.embedding.weights", 2 * 1024 * 1024, nullptr,
+                staged ? core::BackendWeightStore::UploadRetention::Retain : core::BackendWeightStore::UploadRetention::Discard) {
         const auto width = assets->language_model.hidden_size;
-        embedding = store.load_tensor(*assets->lm, "model.language_model.embed_tokens.weight", storage,
-                                      {assets->language_model.vocab_size, width});
+        const auto vocab_size = assets->language_model.vocab_size;
+        constexpr std::string_view embedding_name = "model.language_model.embed_tokens.weight";
+        auto embedding_storage = storage;
+        // Vulkan's supports_op rejects tensors larger than the device's
+        // maxStorageBufferRange before checking the op, which the native
+        // F16 embedding exceeds on integrated GPUs without 64-bit indexing.
+        // Scope the storage fallback to Vulkan, where that rejection is
+        // size-driven; other backends keep their previous behavior.
+        if (storage == assets::TensorStorageType::Native &&
+            e.backend_type() == core::BackendType::Vulkan) {
+            const auto native_storage =
+                store.backend_safe_loaded_storage_type(*assets->lm, embedding_name, storage);
+            if (!backend_runs_embedding(e.backend(), native_storage, width, vocab_size)) {
+                bool found = false;
+                for (const auto candidate :
+                     {assets::TensorStorageType::Q8_0, assets::TensorStorageType::Q4_0}) {
+                    if (backend_runs_embedding(e.backend(), candidate, width, vocab_size)) {
+                        embedding_storage = candidate;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    throw std::runtime_error(
+                        "ACE Music LM embedding '" + std::string(embedding_name) + "' (" +
+                        std::to_string(vocab_size) + "x" + std::to_string(width) + ", " +
+                        ggml_type_name(assets::ggml_type_for_tensor_storage(native_storage)) +
+                        ") is not supported by backend '" + ggml_backend_name(e.backend()) +
+                        "' as native, Q8_0 or Q4_0 storage; set ace_music.llm_weight_type explicitly");
+                }
+            }
+        }
+        debug::trace_log_scalar(
+            "ace_music.lm.embedding.storage",
+            std::string_view(ggml_type_name(assets::ggml_type_for_tensor_storage(
+                store.backend_safe_loaded_storage_type(*assets->lm, embedding_name, embedding_storage)))));
+        embedding = store.load_tensor(*assets->lm, embedding_name, embedding_storage,
+                                      {vocab_size, width});
         projection = modules::binding::linear_from_source(store, *assets->loop, "projection",
             assets::TensorStorageType::Native, width, width, false);
         scale = store.load_f32_tensor(*assets->loop, "scale", {width});
@@ -53,8 +111,13 @@ public:
     }
 
     void prepare(int64_t steps, int64_t visits, int64_t limit, int64_t offset, int64_t count, int64_t lanes) {
-        if (graph && batch == lanes && steps == prompt_steps && visits == depth && limit == capacity && offset == logits_offset && count == logits_count)
+        if (graph && batch == lanes && steps == prompt_steps && visits == depth && limit == capacity && offset == logits_offset && count == logits_count) {
+            if (!graph->allocated()) {
+                graph->allocate_persistent();
+                graph->allocate_releasable();
+            }
             return;
+        }
         graph.reset();
         states.clear();
         physical.clear();
@@ -95,7 +158,8 @@ public:
         prefill_inputs = build(0, steps);
         const auto step_graph = graph->add_graph("ace_music.lm.step", 65536);
         step_inputs = build(step_graph, 1);
-        graph->allocate();
+        if (stage_release) graph->allocate_releasable();
+        else graph->allocate();
     }
 
     Inputs build(core::PreparedGraph::GraphId id, int64_t steps) {
@@ -116,8 +180,9 @@ public:
             .build(ctx, inputs.tokens, embedding);
         hidden = core::reshape_tensor(ctx, hidden, TensorShape::from_dims({batch, steps, width}));
         // CUDA Flash Attention scans each sequence using the mask batch stride.
+        // Vulkan broadcasts one mask across lanes and cannot repeat F16 tensors.
         auto mask = inputs.mask;
-        if (batch > 1)
+        if (batch > 1 && execution.backend_type() != core::BackendType::Vulkan)
             mask = modules::RepeatModule({TensorShape::from_dims({batch, 1, steps, capacity})}).build(ctx, mask);
         TensorValue write;
         for (size_t slot = 0; slot < physical.size(); ++slot) {
@@ -188,9 +253,30 @@ public:
 };
 
 LanguageModel::LanguageModel(core::ExecutionContext & execution, std::shared_ptr<const Assets> assets,
-                             assets::TensorStorageType storage, bool packed_projections)
-    : impl_(std::make_unique<Impl>(execution, std::move(assets), storage, packed_projections)) {}
+                             assets::TensorStorageType storage, bool packed_projections, bool stage_release)
+    : impl_(std::make_unique<Impl>(execution, std::move(assets), storage, packed_projections, stage_release)) {}
 LanguageModel::~LanguageModel() = default;
+void LanguageModel::release_buffers() {
+    if (!impl_->stage_release) throw std::logic_error("ACE Music stage release was not enabled");
+    if (impl_->graph && impl_->graph->allocated()) {
+        impl_->graph->release_buffers();
+        // Weight views live in graph metadata; invalidate their old addresses too.
+        auto * ctx = impl_->graph->build_context().ggml;
+        for (auto * tensor = ggml_get_first_tensor(ctx); tensor; tensor = ggml_get_next_tensor(ctx, tensor)) {
+            if (tensor->view_src) {
+                tensor->data = nullptr;
+                tensor->buffer = nullptr;
+                tensor->extra = nullptr;
+            }
+        }
+    }
+    impl_->stack.release_weights();
+    impl_->store.release_buffer();
+}
+void LanguageModel::restore_weights() {
+    impl_->stack.restore_weights();
+    if (!impl_->store.uploaded()) impl_->store.upload();
+}
 std::vector<float> LanguageModel::prefill(const std::vector<int32_t> & tokens, int64_t depth, int64_t capacity,
                                           int64_t logits_offset, int64_t logits_count, int64_t batch) {
     if (batch <= 0 || batch > max_batch_size || tokens.empty() || tokens.size() % batch ||
