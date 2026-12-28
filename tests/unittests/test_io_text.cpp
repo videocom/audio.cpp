@@ -14,6 +14,9 @@ void require_ascii_only(const std::string & label) {
         const char expected = byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : static_cast<char>(byte);
         engine::test::require(engine::io::lowercase_ascii(in) == std::string(1, expected),
             label + ": byte " + std::to_string(byte));
+        const bool space = byte == ' ' || (byte >= '\t' && byte <= '\r');
+        engine::test::require(engine::io::trim_ascii_whitespace(in) == (space ? std::string() : in),
+            label + ": trimmed byte " + std::to_string(byte));
     }
 }
 
@@ -27,15 +30,16 @@ int main() {
         require_eq(lowercase_ascii("MiXeD 123_Ab"), std::string("mixed 123_ab"), "mixed ASCII");
         require_eq(lowercase_ascii("\xC3\x89" "COLE \xC3\x84"), std::string("\xC3\x89" "cole \xC3\x84"), "UTF-8 bytes");
         require_eq(lowercase_ascii(""), std::string(), "empty");
+        require_eq(engine::io::trim_ascii_whitespace(" \t jusqu'\xC3\xA0 \r\n"), std::string("jusqu'\xC3\xA0"), "trim keeps UTF-8");
         const std::string original = "KEEP";
         require_eq(lowercase_ascii(original), std::string("keep"), "copy");
         require_eq(original, std::string("KEEP"), "argument unchanged");
-        // A host application may set a single-byte locale; the helper must not follow it.
-        for (const char * locale : {"en_US.ISO-8859-1", "de_DE.ISO-8859-1", "C.UTF-8"}) {
+        // A host application may set a single-byte locale; the helpers must not follow it.
+        for (const char * locale : {"en_US.ISO-8859-1", "de_DE.ISO-8859-1", "en-US", "C.UTF-8"}) {
             if (std::setlocale(LC_CTYPE, locale) != nullptr) require_ascii_only(locale);
         }
         std::setlocale(LC_CTYPE, "C");
-        std::cout << "lowercase_ascii maps A-Z only and copies every other byte\n";
+        std::cout << "the ASCII text helpers copy every other byte\n";
         return 0;
     } catch (const std::exception & error) {
         std::cerr << "io_text_test failed: " << error.what() << "\n";

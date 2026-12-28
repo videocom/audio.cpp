@@ -1,12 +1,13 @@
 #include "engine/framework/io/text.h"
 
 #include <algorithm>
-#include <cctype>
 
 namespace engine::io {
 
 std::string trim_ascii_whitespace(std::string value) {
-    auto is_space = [](unsigned char ch) { return std::isspace(ch) != 0; };
+    // Not std::isspace: in a host application's locale it can take the byte 0xA0 for a no-break space and cut the last
+    // byte off "\xC3\xA0" (the letter a with a grave accent).
+    auto is_space = [](unsigned char ch) { return ch == ' ' || (ch >= '\t' && ch <= '\r'); };
     value.erase(
         value.begin(),
         std::find_if(
