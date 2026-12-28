@@ -14729,8 +14729,30 @@ static bool ggml_backend_vk_cpy_tensor_async(ggml_backend_t backend_src, ggml_ba
     return false;
 }
 
+// On UMA devices ggml_vk_buffer_read_2d copies straight from mapped device memory. A fence makes
+// device writes available to the device only, so the host needs a barrier to see them. Coherent
+// memory does not lift that requirement.
+static void ggml_vk_sync_host_read(vk_context& subctx) {
+    subctx->s->buffer->buf.pipelineBarrier(
+        subctx->p->q->stage_flags,
+        vk::PipelineStageFlagBits::eHost,
+        {},
+        { { { vk::AccessFlagBits::eShaderWrite | vk::AccessFlagBits::eTransferWrite }, { vk::AccessFlagBits::eHostRead } } },
+        {},
+        {}
+    );
+}
+
 static void ggml_vk_synchronize(ggml_backend_vk_context * ctx) {
     VK_LOG_DEBUG("ggml_vk_synchronize()");
+
+    // ggml_vk_preallocate_buffers synchronizes with a context it has ended. Nothing is read then, and the
+    // barrier of the next call covers those writes too.
+    const vk_context open_ctx = ctx->compute_ctx.lock();
+    if (ctx->device->uma && (open_ctx ? open_ctx->s != nullptr : ctx->submit_pending)) {
+        vk_context barrier_ctx = ggml_vk_get_compute_ctx(ctx);
+        ggml_vk_sync_host_read(barrier_ctx);
+    }
 
     bool do_transfer = !ctx->compute_ctx.expired();
 
