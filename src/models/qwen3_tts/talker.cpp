@@ -18,6 +18,7 @@
 #include "engine/framework/sampling/hf_sampler.h"
 
 #include "engine/framework/core/constant_tensor_cache.h"
+#include "engine/framework/core/progress.h"
 #include "engine/framework/io/text.h"
 
 #include <ggml-alloc.h>
@@ -1981,6 +1982,11 @@ public:
             }
             if (step + 1 >= max_new_tokens) {
                 break;
+            }
+            if (options.expected_frames > 0) {
+                // The number of frames is not known in advance, so the last part is left for a longer run and decoding.
+                core::report_run_progress(std::min(
+                    0.9, static_cast<double>(step) / static_cast<double>(options.expected_frames)));
             }
             generated_first_codes.push_back(first_code);
             Qwen3TalkerCodePredictorInput predictor_input;

@@ -1,5 +1,6 @@
 #include "engine/models/omnivoice/session.h"
 
+#include "engine/framework/core/progress.h"
 #include "engine/framework/debug/profiler.h"
 #include "engine/framework/rknn/engine.h"
 #include "engine/framework/runtime/options.h"
@@ -27,6 +28,8 @@ constexpr size_t kDefaultGeneratorPrefillGraphArenaBytes = 256ull * 1024ull * 10
 constexpr size_t kDefaultGeneratorDecodeGraphArenaBytes = 256ull * 1024ull * 1024ull;
 constexpr size_t kDefaultAudioTokenizerWeightContextBytes = 128ull * 1024ull * 1024ull;
 constexpr size_t kDefaultGeneratorWeightContextBytes = 256ull * 1024ull * 1024ull;
+// Run progress: the part of a text chunk that generation takes; decoding takes the rest.
+constexpr double kGenerateShare = 0.95;
 
 std::shared_ptr<const OmniVoiceAssets> require_assets(std::shared_ptr<const OmniVoiceAssets> assets) {
     if (assets == nullptr) {
@@ -455,7 +458,10 @@ runtime::TaskResult OmniVoiceSession::run(const runtime::TaskRequest & request) 
     double measured_decode_ms = 0.0;
     const bool use_explicit_text_chunking = omni_request.generation.text_chunk_size.has_value();
     if (!use_explicit_text_chunking && prompt.target_audio_tokens <= chunk_threshold) {
-        generated_tokens = generator_.generate(prompt, omni_request.generation);
+        {
+            const core::RunProgressStage stage(0.0, kGenerateShare);
+            generated_tokens = generator_.generate(prompt, omni_request.generation);
+        }
         engine::debug::timing_log_scalar("omnivoice.generator.forward_ms", generated_tokens.forward_ms);
         engine::debug::timing_log_scalar("omnivoice.generator.upload_ms", generated_tokens.upload_ms);
         engine::debug::timing_log_scalar("omnivoice.generator.compute_ms", generated_tokens.compute_ms);
@@ -553,6 +559,7 @@ runtime::TaskResult OmniVoiceSession::run(const runtime::TaskRequest & request) 
             audio.samples.reserve(estimated_audio_samples + chunk_gap_samples);
         }
         for (size_t chunk_index = 0; chunk_index < text_chunks.size(); ++chunk_index) {
+            const auto chunk_stage = core::RunProgressStage::item(chunk_index, text_chunks.size());
             chunk_request.text = text_chunks[chunk_index];
             if (!has_reference_audio && chunk_index > 0) {
                 chunk_request.reference_audio_tokens = *first_chunk_reference;
@@ -560,7 +567,11 @@ runtime::TaskResult OmniVoiceSession::run(const runtime::TaskRequest & request) 
             }
             const auto chunk_prompt = prompt_builder_.build(chunk_request);
             const auto chunk_generate_start = Clock::now();
-            auto chunk_tokens = generator_.generate(chunk_prompt, chunk_request.generation);
+            OmniVoiceGeneratedAudioTokens chunk_tokens;
+            {
+                const core::RunProgressStage stage(0.0, kGenerateShare);
+                chunk_tokens = generator_.generate(chunk_prompt, chunk_request.generation);
+            }
             const auto chunk_generate_end = Clock::now();
             {
                 const auto & generator_stats = generator_.last_stats();

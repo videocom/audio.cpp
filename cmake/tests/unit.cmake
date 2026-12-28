@@ -45,6 +45,9 @@ endif()
 # cancellation state
 add_engine_test(cancel_state_test tests/unittests/test_cancel_state.cpp)
 
+# run progress
+add_engine_test(run_progress_test tests/unittests/test_run_progress.cpp)
+
 # graph executor
 add_engine_test(graph_executor_test tests/unittests/test_graph_executor.cpp)
 

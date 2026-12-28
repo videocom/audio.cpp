@@ -1,6 +1,7 @@
 #include "engine/models/qwen3_tts/session.h"
 
 #include "engine/framework/core/attention_fallback.h"
+#include "engine/framework/core/progress.h"
 #include "engine/framework/debug/profiler.h"
 #include "engine/framework/rknn/engine.h"
 #include "engine/framework/runtime/errors.h"
@@ -702,7 +703,9 @@ runtime::TaskResult Qwen3TTSSession::synthesize(const runtime::TaskRequest & req
         double decoder_ms = 0.0;
         runtime::AudioBuffer merged_audio;
         Qwen3SpeechCodes codes;
-        for (const auto & chunk_request : chunk_requests) {
+        for (size_t chunk_index = 0; chunk_index < chunk_requests.size(); ++chunk_index) {
+            const auto & chunk_request = chunk_requests[chunk_index];
+            const auto stage = core::RunProgressStage::item(chunk_index, chunk_requests.size());
             const Qwen3TTSRequest qwen_request = make_request(chunk_request);
             const auto prefill_start = Clock::now();
             const auto prefill = prompt_builder.build_prefill(qwen_request);
@@ -743,7 +746,9 @@ runtime::TaskResult Qwen3TTSSession::synthesize(const runtime::TaskRequest & req
         double decoder_ms = 0.0;
         runtime::AudioBuffer merged_audio;
         Qwen3SpeechCodes codes;
-        for (const auto & chunk_request : chunk_requests) {
+        for (size_t chunk_index = 0; chunk_index < chunk_requests.size(); ++chunk_index) {
+            const auto & chunk_request = chunk_requests[chunk_index];
+            const auto stage = core::RunProgressStage::item(chunk_index, chunk_requests.size());
             const Qwen3TTSRequest qwen_request = make_request(chunk_request);
             const auto prefill_start = Clock::now();
             const auto prefill = prompt_builder.build_prefill(qwen_request);
@@ -793,7 +798,9 @@ runtime::TaskResult Qwen3TTSSession::synthesize(const runtime::TaskRequest & req
     runtime::AudioBuffer merged_audio;
     Qwen3SpeechCodes codes;
     std::optional<Qwen3SpeechCodes> reference_codes;
-    for (const auto & chunk_request : chunk_requests) {
+    for (size_t chunk_index = 0; chunk_index < chunk_requests.size(); ++chunk_index) {
+        const auto & chunk_request = chunk_requests[chunk_index];
+        const auto stage = core::RunProgressStage::item(chunk_index, chunk_requests.size());
         const Qwen3TTSRequest qwen_request = make_request(chunk_request);
         const auto prompt_start = Clock::now();
         const auto & voice_prompt = resolve_voice_prompt(*qwen_request.voice_clone, prompt_builder);
@@ -897,6 +904,8 @@ Qwen3TTSRequest Qwen3TTSSession::make_request(const runtime::TaskRequest & reque
         out.language = *language;
     }
     out.generation = qwen3_tts_generation_options_from_request(request, assets_->config);
+    // Speech at a normal pace has about 0.85 frames for each byte of UTF-8 text, in Latin and in CJK scripts.
+    out.generation.expected_frames = std::max<int64_t>(1, static_cast<int64_t>(0.85 * static_cast<double>(out.text.size())));
     if (assets_->config.variant == Qwen3TTSVariant::Base) {
         const runtime::AudioBuffer * reference_audio = nullptr;
         if (request.voice.has_value()

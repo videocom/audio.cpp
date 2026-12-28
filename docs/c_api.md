@@ -139,6 +139,11 @@ if ((audiocpp_abi_version() & 0xffff) < 0x0700) {
 if ((audiocpp_abi_version() & 0xffff) < 0x0800) {
     /* no cancellation: the run in flight cannot be asked to stop */
 }
+
+/* audiocpp_session_progress arrived in 0.9. */
+if ((audiocpp_abi_version() & 0xffff) < 0x0900) {
+    /* no progress: show that a run is active, not how far it is */
+}
 ```
 
 A C caller can also just resolve the symbol and test for NULL, which is exact
@@ -373,6 +378,31 @@ What survives a cancel is a discarded session and a kept model.
 
 Resolving `audiocpp_cancel_session` and testing for NULL is exact; the version
 check above is for callers that cannot resolve symbols.
+
+## Progress
+
+`audiocpp_session_progress(session, &fraction)` reads how far one session's
+offline run has come, from 0 to 1. Like the cancel it is safe to call from a UI
+thread while the run is in flight, so a UI polls it from a timer.
+
+The value is 0 when a run starts, never goes back during the run, and is 1 once
+the run has succeeded. After a failed or cancelled run it stays where it was
+until the next run starts.
+
+A family reports from inside its run with `engine::core::report_run_progress`,
+and narrows the reports of a component to a part of the run with
+`engine::core::RunProgressStage`
+([`progress.h`](../include/engine/framework/core/progress.h)):
+
+| Family | What moves the value |
+|---|---|
+| `crisperwhisper` | The audio its finished windows cover; within a window the encoder pass and the decoded tokens. |
+| `omnivoice` | Text chunks, and the diffusion steps within a chunk. |
+| `qwen3_tts` | Text chunks, and the generated frames within a chunk against an estimate from the length of the text. |
+
+Every other family goes from 0 to 1 at the end of the run.
+
+Streaming sessions and native batch runs are not covered.
 
 ## Symbol surface
 
