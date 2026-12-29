@@ -14760,6 +14760,11 @@ static void ggml_vk_sync_host_read(vk_context& subctx) {
 static void ggml_vk_synchronize(ggml_backend_vk_context * ctx) {
     VK_LOG_DEBUG("ggml_vk_synchronize()");
 
+    // First, so that the barrier covers what the transfer queue writes: the compute context waits for it.
+    if (ggml_vk_submit_transfer_ctx(ctx)) {
+        ctx->submit_pending = true;
+    }
+
     // ggml_vk_preallocate_buffers synchronizes with a context it has ended. Nothing is read then, and the
     // barrier of the next call covers those writes too.
     const vk_context open_ctx = ctx->compute_ctx.lock();
@@ -14769,10 +14774,6 @@ static void ggml_vk_synchronize(ggml_backend_vk_context * ctx) {
     }
 
     bool do_transfer = !ctx->compute_ctx.expired();
-
-    if (ggml_vk_submit_transfer_ctx(ctx)) {
-        ctx->submit_pending = true;
-    }
 
     vk_context compute_ctx;
     vk_command_buffer* cmd_buf = nullptr;
