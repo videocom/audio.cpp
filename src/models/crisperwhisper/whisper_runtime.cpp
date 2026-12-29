@@ -279,6 +279,13 @@ struct CrisperWhisperEncoderDecoderRuntime::Graphs {
         }
         decoder.allocate();
     }
+
+    void clear_cache() {
+        for (size_t i = 0; i < keys.size(); ++i) {
+            ggml_backend_tensor_memset(keys[i].tensor, 0, 0, ggml_nbytes(keys[i].tensor));
+            ggml_backend_tensor_memset(values[i].tensor, 0, 0, ggml_nbytes(values[i].tensor));
+        }
+    }
 };
 
 CrisperWhisperEncoderDecoderRuntime::CrisperWhisperEncoderDecoderRuntime(
@@ -323,6 +330,8 @@ std::string CrisperWhisperEncoderDecoderRuntime::detect_language(const std::vect
     std::vector<double> probabilities(assets_.languages.size(), 0.0);
     std::vector<float> logits;
     size_t judged = 0;
+    // The mask doesn't hide a NaN, which memory that was never written can hold.
+    g.clear_cache();
     for (size_t i = 0; i < windows && (i != 1 || *std::max_element(probabilities.begin(), probabilities.end()) < kClear);
          ++i) {
         const size_t begin = windows == 1 ? 0 : i * (samples.size() - window) / (windows - 1);
@@ -330,7 +339,7 @@ std::string CrisperWhisperEncoderDecoderRuntime::detect_language(const std::vect
             samples.begin() + static_cast<std::ptrdiff_t>(std::min(samples.size(), begin + window)));
         padded.resize(window, 0.0f);
         encode(std::move(padded));
-        // One step at position 0. Nothing earlier is visible, so the cache needs no reset, and every decode resets it.
+        // One step at position 0, which sees nothing of the window before.
         std::vector<float> mask(static_cast<size_t>(assets_.max_positions), -std::numeric_limits<float>::infinity());
         mask[0] = 0.0f;
         core::write_tensor_i32(g.token, {*start_token});
@@ -395,10 +404,7 @@ CrisperWhisperDecodeResult CrisperWhisperEncoderDecoderRuntime::transcribe(
         result.attention.resize(keep * assets_.encoder.n_audio_ctx);
         result.reached_eos = false;
         result.stop_probability = -1.0;
-        for (size_t i = 0; i < g.keys.size(); ++i) {
-            ggml_backend_tensor_memset(g.keys[i].tensor, 0, 0, ggml_nbytes(g.keys[i].tensor));
-            ggml_backend_tensor_memset(g.values[i].tensor, 0, 0, ggml_nbytes(g.values[i].tensor));
-        }
+        g.clear_cache();
         g.cursor.reset_to_empty(assets_.max_positions);
         std::vector<float> mask(static_cast<size_t>(assets_.max_positions), -std::numeric_limits<float>::infinity());
         int32_t next = 0;
